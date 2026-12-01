@@ -22916,12 +22916,12 @@ const Bot = (() => {
     t = t.replace(/^(?:you may )?discover x, where x is its toughness\.?$/i, 'discover by its toughness'); // Dinosaur Egg
     t = t.replace(/^you may sacrifice two islands to do "untap this creature"$|^(?:you may )?sacrifice two islands\. if you do, untap this creature\.?$/i, 'leviathan wakes');
     t = t.replace(/^(?:vivid\s*[—-]\s*)?seek (?:x|\d+) cards that each share a color with one or more permanents you control.*$/i, 'seek one nonland card'); // Circadian Struggle (one)
-    t = t.replace(/^starting intensity 1 draw a card\..*intensify by 1\.?$/i, 'draw a card'); // Piece It Together
+    t = t.replace(/^starting intensity 1 draw a card\..*intensify(?: by 1)?\.?$/i, 'draw a card'); // Piece It Together
     t = t.replace(/^sneak into your parents' closet to get a deck\..*$/i, 'unkept effect: no brother'); // Fraternal Exaltation
     t = t.replace(/^if you do, (each opponent loses 2 life|put a \+1\/\+1 counter on each creature you control|create a 1\/1 white soldier creature token)\.?$/i, '$1'); // the Alora and Imoen tricksters
     t = t.replace(/^its controller seeks a creature card\.?$/i, 'unkept effect: no polymorph'); // Obscura Polymorphist
     t = t.replace(/(^|\.\s+)starting intensity \d+ draw (?:a card|a number of cards equal to this spell's intensity)(?=\.|$)/i, '$1draw a card'); // Hymn to the Ages, Piece It Together
-    t = t.replace(/(^|\.\s+)(?:all chorus cards you own intensify by 1|if piece it together's intensity is 4, instead take an extra turn after this one|cards you own named piece it together intensify by 1)(?=\.|$)/i, '$1unkept effect: no intensity');
+    t = t.replace(/(^|\.\s+)(?:all chorus cards you own intensify(?: by 1)?|if (?:piece it together's|this spell's) intensity is 4, instead take an extra turn after this one|cards you own named piece it together intensify(?: by 1)?)(?=\.|$)/i, '$1unkept effect: no intensity');
     t = t.replace(/(^|\.\s+)starting intensity 3 add x \{u\} and x \{r\}, where x is this spell's intensity(?=\.|$)/i, '$1summitfest mana'); // Summitfest Closing Ceremony
     t = t.replace(/(^|\.\s+)starting intensity 3 return any number of creature cards with total mana value x or less from your graveyard to the battlefield, where x is [^.]+?'s intensity(?=\.|$)/i, '$1return target creature card with mana value 3 or less from your graveyard to the battlefield'); // Legion's Chant (one card)
     t = t.replace(/^if five or more mana was spent to cast it, this card intensifies\.?$/i, 'unkept effect: no intensity');
@@ -25177,7 +25177,7 @@ const Bot = (() => {
     t = t.replace(/^an opponent chooses one —\s*• you draw three cards\.?$/i, "draw three cards"); // Fatal Lore (always the draw)
     t = t.replace(/^an opponent chooses one —\s*• you put a \+1\/\+1 counter on each creature you control and gain 4 life\.?$/i, "put a +1/+1 counter on each creature you control. you gain 4 life"); // Misfortune (always the counters)
     t = t.replace(/^as an additional cost to cast this spell, sacrifice any number of creatures\.\s+target creature gets \+(?:4\/\+4|2\/\+2) until end of turn(?: for each creature sacrificed this way)?\.?$/i, "as an additional cost to cast this spell, sacrifice a creature. target creature gets +4/+4 until end of turn"); // Vicious Betrayal (one creature)
-    t = t.replace(/^this ability is never activated\.\s+nothing happens here\..*?(?:intensify by 1\.?)?$/i, "each player sacrifices a creature of their choice. you gain 2 life"); // Mycelic Ballad (intensity 2 read as one)
+    t = t.replace(/^this ability is never activated\.\s+nothing happens here\..*?(?:intensify(?: by 1)?\.?)?$/i, "each player sacrifices a creature of their choice. you gain 2 life"); // Mycelic Ballad (intensity 2 read as one)
     t = t.replace(/^as an additional cost to cast this spell, you may sacrifice any number of spirits\.\s+target player loses 2 life and you gain 2 life\.?$/i, "target player loses 2 life and you gain 2 life"); // Devouring Greed (no Spirits)
     t = t.replace(/^remove this card from your deck before playing if you're not playing for ante\.\s+nothing happens here\.?$/i, "unkept effect: ante"); // Demonic Attorney, Darkpact, Contract from Below (no ante)
     t = t.replace(/^as an additional cost to cast this spell, pay (?:x|1) life\.\s+each opponent loses 3 life\.?$/i, "each opponent loses 3 life. you lose 3 life"); // Bond of Agony (X = 3)
