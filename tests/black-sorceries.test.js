@@ -7,14 +7,11 @@ global.Bot = Bot;
 const Coverage = require('../simulator/js/coverage.js');
 
 const cards = require('./black-sorceries-cards.json');
-const plain = l => Bot.parts.plainLine(l);
+const { plain, assertAllDone } = require('./helpers.js');
 const check = (name, oracle, manaCost = '{2}{B}') => Coverage.check({ id: name, name, typeLine: 'Sorcery', manaCost, cmc: 3, colors: ['B'], oracle }).you;
 
 test('every black sorcery here is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('hand attacks and tutors read as the simpler spells they amount to', () => {

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { assertAllDone } = require('./helpers.js');
 
 const cards = require('./blue-cards.json');
 const basics = {
@@ -33,10 +33,7 @@ const run = (game, who, text, extra = {}) => Bot.runEffect(game, text, ctx(game,
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every blue card done so far is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Force of Will can be cast for 1 life with another blue card in hand', () => {

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { assertAllDone } = require('./helpers.js');
 
 const cards = require('./vampires-cards.json');
 const basics = {
@@ -48,10 +48,7 @@ const effectOf = (id, re) => lineOf(id, re).replace(/^[^,]+, /, '');
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every card in the deck is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Bloodletter of Aclazotz doubles what the opponent loses on your turn only', () => {

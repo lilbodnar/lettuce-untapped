@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { assertAllDone } = require('./helpers.js');
 
 const cards = require('./zeno-cards.json');
 const basics = {
@@ -36,10 +36,7 @@ const run = (game, who, text, extra = {}) => Bot.runEffect(game, text, ctx(game,
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every card in the deck is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Zenos shrinks every other creature but its chosen one, and transforms when that one leaves', () => {

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { plain, assertAllDone } = require('./helpers.js');
 
 const cards = require('./white-sorceries-cards.json');
 const basics = {
@@ -24,14 +24,10 @@ const vsOpp = () => {
 const find = (s, id, zones = ['library', 'hand', 'graveyard', 'exile']) => zones.flatMap(z => s.zones[z]).find(i => s.cards[i].id === id);
 const put = (s, id) => { const iid = find(s, id); Game.move(s, iid, 'battlefield', { put: true }); s.cards[iid].enteredTurn = -1; return s.cards[iid]; };
 const run = (game, name, text) => Bot.runEffect(game, text, { self: { name }, other: game.bot.s, defOf });
-const plain = l => Bot.parts.plainLine(l);
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every white sorcery here is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Armageddon destroys every land on both sides', () => {

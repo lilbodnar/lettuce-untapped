@@ -5,16 +5,12 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { plain, assertAllDone } = require('./helpers.js');
 
 const cards = require('./white-other-cards.json');
-const plain = l => Bot.parts.plainLine(l);
 
 test('both are done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('they are creatures on the battlefield', () => {

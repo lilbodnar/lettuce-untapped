@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { assertAllDone } = require('./helpers.js');
 
 const cards = require('./scd-moc-cards.json');
 const basics = {
@@ -39,10 +39,7 @@ const st = c => Bot.stats(c, defOf(c.id));
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every one of these cards is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Citywide Bust destroys only creatures with toughness 4 or greater', () => {

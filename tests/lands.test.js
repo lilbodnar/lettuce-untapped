@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 global.Game = require('../simulator/js/game.js');
 const Bot = require('../simulator/js/bot.js');
 global.Bot = Bot;
-const Coverage = require('../simulator/js/coverage.js');
+const { assertAllDone } = require('./helpers.js');
 
 const cards = require('./lands-cards.json');
 const basics = {
@@ -33,10 +33,7 @@ const run = (game, self, text) => Bot.runEffect(game, text, ctx(game, { self }))
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every land here is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('enters tapped unless you control a basic land; Starting Town untapped early', () => {

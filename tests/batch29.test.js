@@ -8,6 +8,7 @@ global.Bot = Bot;
 const Coverage = require('../simulator/js/coverage.js');
 
 const cards = require('./batch29-cards.json');
+const { assertAllDone } = require('./helpers.js');
 const basics = {
   Forest: { id: 'Forest', name: 'Forest', typeLine: 'Basic Land — Forest', producedMana: ['G'], oracle: '', colors: [] },
   Mountain: { id: 'Mountain', name: 'Mountain', typeLine: 'Basic Land — Mountain', producedMana: ['R'], oracle: '', colors: [] },
@@ -48,10 +49,7 @@ const text = (name, n) => { const l = cards[name].oracle.split('\n').map(Bot.par
 test.afterEach(() => { Object.keys(Game.hooks).forEach(k => { Game.hooks[k] = null; }); });
 
 test('every one of these cards is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('Izzet Generatorium adds one energy, Aether Refinery doubles it; paying energy is counted for the turn', () => {

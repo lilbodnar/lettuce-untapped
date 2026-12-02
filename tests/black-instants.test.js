@@ -7,14 +7,11 @@ global.Bot = Bot;
 const Coverage = require('../simulator/js/coverage.js');
 
 const cards = require('./black-instants-cards.json');
-const plain = l => Bot.parts.plainLine(l);
+const { plain, assertAllDone } = require('./helpers.js');
 const check = (name, oracle) => Coverage.check({ id: name, name, typeLine: 'Instant', manaCost: '{3}{B}{B}', cmc: 5, colors: ['B'], oracle }).you;
 
 test('every black instant here is done for you', () => {
-  for (const [id, card] of Object.entries(cards)) {
-    const r = Coverage.check(card);
-    assert.equal(r.you, 'all', `${id}: ${JSON.stringify(r.lines.filter(l => l.gaps.length).map(l => l.gaps))}`);
-  }
+  assertAllDone(cards);
 });
 
 test('lines read as the simpler spells they amount to', () => {
