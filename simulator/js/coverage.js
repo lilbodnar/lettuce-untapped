@@ -842,7 +842,7 @@ const Coverage = (() => {
     const type = front(card.typeLine);
     if (/\bland\b/i.test(type)) return '';
     if (/\b(planeswalker|battle)\b/i.test(type)) return 'Opp never casts planeswalkers or battles';
-    if (/\baura\b/i.test(type)) return 'Opp never casts auras';
+    if (/\baura\b/i.test(type) && !B.auraReach(card.oracle || '')) return "Opp never casts auras that don't enchant a creature";
     if (/\{X\}/i.test(card.manaCost || '')) return 'Opp never casts spells with X in the cost';
     if (/\b(instant|sorcery)\b/i.test(type)) return B.parts.facts(card).spell ? '' : 'Opp never casts instants or sorceries it can\'t read';
     if (!/\b(creature|artifact|enchantment)\b/i.test(type)) return `Opp never casts ${type.trim() || 'this'}`;

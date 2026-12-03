@@ -124,6 +124,8 @@
   const newGameId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   // The online game this saved game belongs to is the one you're connected to now.
   const linkedOnline = m => !!(m && m.online && Online.active() && Online.code() === m.online.code);
+  // The game open now, if it's the one being played online (not a solo or computer game left open behind the lobby).
+  const liveGame = () => (game && linkedOnline(gameMeta()) ? game : null);
 
   // Saves the current game and its line in the games list.
   function saveGame() {
@@ -334,6 +336,7 @@
   function undo() {
     const prev = undoStack.pop();
     if (!prev) return status('Nothing to undo.');
+    if (!modal.hidden) { viewer = null; closeModal(); } // a prompt about the state being undone (blocks, targets) no longer applies (no shuffle-on-close act: it would land on the undo stack)
     game = JSON.parse(prev.json);
     botTurnPid = null; // worked out again from the restored game (see renderTurnBadge)
     game.life += remoteLife - prev.remote; // life changes other players made since then stay
@@ -462,7 +465,7 @@
         <h2>${esc(title)}</h2>
         ${lines.map(l => `<p>${esc(l)}</p>`).join('')}
         <div class="toolbar"><button class="btn" data-go="${goesOn ? 'ok' : 'end'}">${goesOn ? 'Keep playing' : 'OK, end the game'}</button>
-          <button class="btn ghost" data-go="undo" title="Take back the last action">↶ Undo</button></div>
+          ${undoStack.length ? '<button class="btn ghost" data-go="undo" title="Take back the last action">↶ Undo</button>' : ''}</div>
       </div>`;
     gameOver.hidden = false;
   }
@@ -1154,12 +1157,15 @@
   // graveyard to your hand" (Ashcoat of the Shadow Swarm). Asks for each, then runs then().
   function endStep(then) {
     if (game.endStepDone === game.turn) return then(); // already asked (End turn pressed again)
-    // Ninja Pizza, Michelangelo: "At the beginning of your second main phase, …" (done as the turn ends, after combat)
-    if (Bot.phaseTriggers(game, game, 'second main', def, null, true)) act(() => Bot.phaseTriggers(game, game, 'second main', def, effectCtx()));
-    if (Bot.phaseTriggers(game, game, 'end step', def, null, true)) act(() => Bot.phaseTriggers(game, game, 'end step', def, effectCtx())); // "At the beginning of your end step, …"
-    if (game.flickerBack) act(() => Bot.flickerReturn(game)); // Eerie Interlude
-    // "At the beginning of the next end step" (Venser's copies, Avacyn, Synthetic Destiny) and impending's time counters.
-    act(() => { Bot.runAtEnd(game, def, effectCtx()); Bot.endImpending(game); if (hasBot()) Bot.returnLent(game, game, def); }); // Treasure Nabber's loot goes back
+    // The triggers run once a turn: closing one of the prompts below (Escape) and pressing End turn again only asks again.
+    if (game.endTrigDone !== game.turn) {
+      // Ninja Pizza, Michelangelo: "At the beginning of your second main phase, …" (done as the turn ends, after combat)
+      if (Bot.phaseTriggers(game, game, 'second main', def, null, true)) act(() => Bot.phaseTriggers(game, game, 'second main', def, effectCtx()));
+      if (Bot.phaseTriggers(game, game, 'end step', def, null, true)) act(() => Bot.phaseTriggers(game, game, 'end step', def, effectCtx())); // "At the beginning of your end step, …"
+      if (game.flickerBack) act(() => Bot.flickerReturn(game)); // Eerie Interlude
+      // "At the beginning of the next end step" (Venser's copies, Avacyn, Synthetic Destiny) and impending's time counters.
+      act(() => { Bot.runAtEnd(game, def, effectCtx()); Bot.endImpending(game); if (hasBot()) Bot.returnLent(game, game, def); game.endTrigDone = game.turn; }); // Treasure Nabber's loot goes back
+    }
     const todo = Bot.endStepTriggers(game, def);
     const finish = () => {
       if (amMonarch()) act(() => { const n = 1 + (hasBot() ? Bot.monarchExtra(game, def) : 0); Game.drawCards(game, n); Game.log(game, `You are the monarch, so you drew ${n === 1 ? 'a card' : `${n} cards`} at your end step.`); }); // Archivist of Gondor: one more
@@ -1200,7 +1206,8 @@
     if (isOnline()) return passTurn();
     if (hasBot()) {
       if (game.bot.pending || game.bot.tapChoice || game.bot.s.stack) return oppWaiting();
-      if (isPod() && game.pod.queue) return status('The computer players are still taking their turns.', 'warn'); // (End turn again would start another round)
+      // A round left half done (Undo, or a game reopened mid-round) carries on; End turn again mustn't start another round.
+      if (isPod() && game.pod.queue) return resumePod() || status('The computer players are still taking their turns.', 'warn');
       if (isPod() && game.life <= 0 && !game.cantLose) return status('You\'re out of this game. Reset or start a new one from Playtest.', 'warn');
       return endStep(() => checkHandSize(() => (isPod() ? podRound(true) : oppTurn(true))));
     }
@@ -1315,9 +1322,10 @@
   // Sends your table to the other players, with card info for any cards they haven't seen yet.
   function sendState() {
     if (!Online.connected()) return;
-    if (!game) return Online.send({ t: 'state', none: true, now: Date.now() });
-    const snap = Online.snapshot(game);
-    snap.rules = Bot.tableRules(game, def); // Arboria, Mirri…: what limits attacks on you
+    const g = liveGame(); // a solo or computer game behind the lobby isn't sent to the others
+    if (!g) return Online.send({ t: 'state', none: true, now: Date.now() });
+    const snap = Online.snapshot(g);
+    snap.rules = Bot.tableRules(g, def); // Arboria, Mirri…: what limits attacks on you
     const ids =new Set([...snap.battlefield, ...snap.graveyard, ...snap.exile, ...snap.command].map(c => c.id).filter(Boolean));
     const fresh = [...ids].filter(id => !sentDefs.has(id) && def(id));
     for (let i = 0; i < fresh.length; i += 40) {
@@ -1333,6 +1341,10 @@
   function onMessage(m) {
     const from = m.from;
     if (!from || from === Online.id()) return;
+    // Messages that change your table only apply to the game being played online, never to a solo
+    // or computer game left open behind the lobby.
+    const mine = !!liveGame();
+    if (!mine && ['life', 'target', 'counter', 'attack', 'combat'].includes(m.t)) return;
     switch (m.t) {
       case 'state': {
         const cards = {};
@@ -1341,8 +1353,8 @@
         if (!m.none) m.monarch = Number.isFinite(Number(m.monarch)) ? Number(m.monarch) : 0;
         peers[from] = { board: m.none ? null : m, offset: Date.now() - (m.now || Date.now()), cards, pick: peers[from] && peers[from].pick };
         // Someone became the monarch after you did: you aren't any more.
-        if (game && game.monarch && m.monarch && m.monarch + peers[from].offset > game.monarch) { delete game.monarch; saveSoon(); }
-        receiveAuras(from, peers[from].board);
+        if (mine && game.monarch && m.monarch && m.monarch + peers[from].offset > game.monarch) { delete game.monarch; saveSoon(); }
+        if (mine) receiveAuras(from, peers[from].board);
         renderOppsSoon();
         if (ui.tab === 'decks') refreshOnlinePanel();
         return;
@@ -1380,7 +1392,7 @@
         return renderOpps();
       case 'pass':
         activePid = m.next;
-        if (m.next === Online.id() && game) {
+        if (m.next === Online.id() && mine) {
           startNextTurn(); // untaps, draws and tells everyone
           status(`${nameOf(from)} passed the turn to you. You untapped and drew.`, 'ok');
         }
@@ -1546,7 +1558,14 @@
     });
     status(`${seat.name} took its turn against ${target.name} (${target.name} is at ${seatLife(target)} life).`, 'ok', 6000);
     checkDeaths();
-    setTimeout(() => { if (game && game.pod && game.pod.queue) nextPodSeat(); }, 700);
+    podTimer = setTimeout(() => { podTimer = null; if (game && game.pod && game.pod.queue) nextPodSeat(); }, 700);
+  }
+  let podTimer = null; // the pause between two computer players' turns
+  // The computer players' round goes on from where it stopped, unless it's waiting on you or about to go on by itself.
+  function resumePod() {
+    if (!isPod() || !game.pod.queue || podTimer || game.bot.pending || game.bot.tapChoice || game.bot.s.stack) return false;
+    nextPodSeat();
+    return true;
   }
   // Seats that just lost are out of the rotation (their table stays as it was, unseen); focus moves off them.
   function podOut(keys) {
@@ -1683,6 +1702,7 @@
   function tapsDone() {
     const taps = {};
     for (const r of modalBox.querySelectorAll('[data-tapper]:checked')) taps[r.dataset.tapper] = r.value;
+    if (!game.bot.tapChoice) return closeModal(); // left open from before an Undo
     const yoursNext = game.bot.tapChoice.yoursNext;
     closeModal();
     let res;
@@ -1830,6 +1850,7 @@
   }
 
   function blocksDone() {
+    if (!hasBot() || !game.bot.pending) return closeModal(); // left open from before an Undo
     const blocks = readBlocks();
     if (!blocks) return;
     const yoursNext = game.bot.pending.yoursNext;
@@ -2231,6 +2252,7 @@
     // Combat damage to the monarch: the attacker becomes the monarch.
     const crown = hitIids.length > 0 && amMonarch();
     if (crown) act(() => { delete game.monarch; Game.log(game, `${who} dealt you combat damage and became the monarch.`); });
+    combatIsFinal();
     const msg = `${me} blocked: ${theirs.join('; ')}.${dmg ? ` ${me} took ${dmg} (now ${game.life}).` : ''}${poison ? ` ${me} got ${poison} poison.` : ''}${gain ? ` You gain ${gain} life.` : ''}${crown ? ' You are the monarch now.' : ''}`;
     Online.send({ t: 'combat', dead, gain, msg, hit: hitIids, wither, monarch: crown }, fight.from);
     status(`${who} attacked: ${mine.join('; ')}.${dmg ? ` You took ${dmg} (now ${game.life}).` : ''}${poison ? ` You got ${poison} poison.` : ''}`, 'ok', 10000);
@@ -2262,7 +2284,16 @@
       .map(inst => ({ inst, st: Bot.stats(inst, def(inst.id)), card: def(inst.id) }));
     Bot.combatDamage(game, hits, def, effectCtx());
     status(msg, 'ok', 10000);
+    combatIsFinal();
     afterChange();
+  }
+
+  // Online combat can't be taken back: the other player already has its result (their dead creatures,
+  // their lifelink), and an Undo here would only change your side. Earlier actions can't be undone past it.
+  function combatIsFinal() {
+    undoStack = [];
+    const b = gameOver.querySelector('[data-go="undo"]'); // a "You lose" box already up from this combat
+    if (b) b.remove();
   }
 
   // ---------- lobby ----------
@@ -2316,7 +2347,8 @@
                <span class="muted small">${ready ? 'Everyone rolls a d20. Highest goes first (ties roll again).' : players.length < 2 ? 'You need at least one friend to start.' : 'Waiting for everyone to pick a deck.'}</span>`
             : '<span class="muted">Waiting for the host to start the game. Everyone rolls a d20 and the highest goes first.</span>'}
         </div>
-        ${game ? `<p class="muted small">You have a game in progress with ${esc(game.deckName)}. <button class="link-btn" data-act="back-to-game">Back to it</button></p>` : ''}`}
+        ${liveGame() ? `<p class="muted small">You have a game in progress with ${esc(game.deckName)}. <button class="link-btn" data-act="back-to-game">Back to it</button></p>`
+          : game ? `<p class="muted small">Your game with ${esc(game.deckName)} is saved. Leave this online game to go back to it.</p>` : ''}`}
       </div>`;
   }
 
@@ -2342,7 +2374,8 @@
     const key = onlineDeckKey();
     if (!key || !Array.isArray(rounds)) return;
     // Whoever goes first starts with turn 1's card already drawn. Everyone else draws when their turn comes.
-    await startGame(key, first === Online.id());
+    const started = await startGame(key, first === Online.id());
+    if (!started || !game) return; // the deck you picked is gone: startGame said so, and the open game is left alone
     activePid = first;
     if (first !== Online.id()) { game.turn = 0; game.offTurn = true; }
     const name = pid => (pid === Online.id() ? 'You' : nameOf(pid));
@@ -2417,6 +2450,7 @@
     syncSoon();
     if (botDeck && onDraw) { if (isPod()) podRound(false); else oppTurn(false); }
     else if (botDeck) status(`${note ? note + ' ' : ''}You go first.`, 'ok');
+    return true; // (false-y when it stopped early: a deck that's gone)
   }
 
   // Fills in mana and life info for a game saved before those features existed.
@@ -2452,6 +2486,7 @@
       if (c && inst.doubles === undefined) inst.doubles = Game.doublesOf(c.oracle);
     }
     afterChange();
+    resumePod(); // saved while the computer players were taking their turns
   }
 
   // The face that's up on a two-faced card (Bot.faceOracle).
@@ -3493,6 +3528,7 @@
     field.replaceChildren(...cards.map((c, i) => {
       const mine = game ? game.zones.battlefield.map(id => game.cards[id]).filter(a => a.enchanting && a.enchanting.pid === p.pid && a.enchanting.iid === c.iid) : [];
       if (mine.length) c.yourAuras = mine.map(a => `Your ${a.name}`);
+      else if (c.enchanting && c.enchanting.pid === 'you') c.yourAuras = [`On your ${c.enchanting.name}`]; // Opp's Aura on your creature (Bot.syncAuras)
       const el = cardEl(c, p.pid);
       el.style.left = c.x * cw + 4 + 'px';
       el.style.top = (H - c.y - CH) * cw + 4 + 'px';
@@ -6121,7 +6157,7 @@
       }
       case 'host': return startOnline('host');
       case 'start-match': return startMatch();
-      case 'back-to-game': inLobby = false; return renderPlay();
+      case 'back-to-game': if (isOnline() && !liveGame()) return; inLobby = false; return renderPlay(); // not into a solo game while online
       case 'open-lobby': inLobby = true; return setTab('play');
       case 'join': return startOnline('join');
       case 'rejoin': return startOnline('rejoin');

@@ -13,7 +13,7 @@ Card data and images come from [Scryfall](https://scryfall.com) (free, no accoun
 
 ## Getting started
 
-1. Open MTG Tracker. The Simulator's pages are tabs at the right of its tab bar: **Playtest**, **Play**, **Odds**, **Auto-test** and **Help**. Your game keeps going while you use the other tabs. (The Simulator's own address, [lilbodnar.github.io/lettuce-untapped/simulator](https://lilbodnar.github.io/lettuce-untapped/simulator/), opens MTG Tracker on its Playtest tab. Add `?standalone` to it for the Simulator on its own page.)
+1. Open MTG Tracker. The Simulator's pages are tabs at the right of its tab bar: **Playtest**, **Play**, **Odds**, **Auto-test** and **Help**. Your game keeps going while you use the other tabs. (The Simulator's own address, [sparkyysparkzz.github.io/lettuce-untapped/simulator](https://sparkyysparkzz.github.io/lettuce-untapped/simulator/), opens MTG Tracker on its Playtest tab. Add `?standalone` to it for the Simulator on its own page.)
 2. Your MTG Tracker decks show up on the **Playtest** tab (called **Decks** below, which is its name on its own page). Click **Play**. Or, on a deck's page in MTG Tracker, click **▶ Play**, **Play vs computer** or **Odds** to open that deck straight away.
 
 Use Chrome or Edge, and the same browser for both.
@@ -198,9 +198,9 @@ Online these work the same for everyone's cards: poison and -1/-1 counters from 
 
 ## Playing online with friends
 
-Play against up to 3 friends. The easiest way is for everyone to open the online version at **[lilbodnar.github.io/lettuce-untapped/simulator](https://lilbodnar.github.io/lettuce-untapped/simulator/)**. There's nothing to download, and everyone automatically has the same version. Use Chrome or Edge.
+Play against up to 3 friends. The easiest way is for everyone to open the online version at **[sparkyysparkzz.github.io/lettuce-untapped/simulator](https://sparkyysparkzz.github.io/lettuce-untapped/simulator/)**. There's nothing to download, and everyone automatically has the same version. Use Chrome or Edge.
 
-Each person's decks come from their own MTG Tracker, so friends should import their decks at [lilbodnar.github.io/lettuce-untapped](https://lilbodnar.github.io/lettuce-untapped/) first, in the same browser. Pasting a deck list on the Decks tab works too.
+Each person's decks come from their own MTG Tracker, so friends should import their decks at [sparkyysparkzz.github.io/lettuce-untapped](https://sparkyysparkzz.github.io/lettuce-untapped/) first, in the same browser. Pasting a deck list on the Decks tab works too.
 
 1. **Host:** on the **Decks** tab, under **Play online**, type your name and click **Host a game**. You land in the **lobby** with a game code like `K7QX2M`. Send it to your friends.
 2. **Everyone else:** type your name and the code, then click **Join**. You land in the same lobby.

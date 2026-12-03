@@ -466,3 +466,15 @@ legend { color: var(--muted); padding: 0 .4rem; }
 .wish-actions .btn { flex: 1; }
 .counts .muted.small { font-size: .75rem; }
 .list td.num .btn + .btn { margin-left: .3rem; }
+
+/* welcome screen (not logged in): Log in, Create new account, Continue as guest */
+.modal.welcome { z-index: 60; }
+.welcome-box { max-width: 420px; text-align: center; }
+.welcome-box h2 { margin: 0 0 .4rem; }
+.welcome-tabs { display: flex; margin: 1rem 0 .8rem; }
+.welcome-tabs button { flex: 1; }
+.welcome-form { display: grid; gap: .5rem; text-align: left; }
+.welcome-form .btn { width: 100%; }
+.welcome-msg { min-height: 1.2em; margin: .6rem 0 0; }
+.welcome-guest { margin-top: .8rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.welcome-guest .btn { width: 100%; }

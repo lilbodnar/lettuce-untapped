@@ -971,7 +971,10 @@ const Bot = (() => {
         if (s.noGraveCast && (zone === 'graveyard' || zone === 'exile') && !G.isCreature(inst)) continue; // Soulless Jailer
         if (!G.isCreature(inst) && (winnows(game, DOVESCAPE, defOf) || winnows(s, DOVESCAPE, defOf))) continue; // it would only be countered
         const type = front(inst.typeLine);
-        if (G.isLand(inst) || /\b(planeswalker|battle)\b/i.test(type) || /\baura\b/i.test(type)) continue;
+        if (G.isLand(inst) || /\b(planeswalker|battle)\b/i.test(type)) continue;
+        // An Aura: on its main phase, when there's a creature to put it on (oppAuraPlan).
+        const auraPlan = /\baura\b/i.test(type) ? (moment === 'main' ? oppAuraPlan(game, inst, you, defOf) : null) : undefined;
+        if (auraPlan === null) continue;
         const isSpell = /\b(instant|sorcery)\b/i.test(type);
         if (isSpell && !f.spell) continue;
         if (!isSpell && !/\b(creature|artifact|enchantment)\b/i.test(type)) continue;
@@ -985,8 +988,8 @@ const Bot = (() => {
         if (x === 0 || (x == null && !affordable(s, raw, less, inst))) continue;
         // Void Winnower (yours): "Your opponents can't cast spells with even mana values." (X counts)
         if (winnows(game, WINNOW_CAST, defOf) && (cmcOfInst(inst, defOf) + (x || 0) * ((raw.match(/\{X\}/gi) || []).length)) % 2 === 0) continue;
-        let target = null;
-        let priority = f.cmc + (x || 0) + (G.isCreature(inst) ? 0.5 : 0);
+        let target = auraPlan && auraPlan.target ? auraPlan.target : null;
+        let priority = f.cmc + (x || 0) + (G.isCreature(inst) ? 0.5 : 0) + (auraPlan ? auraPlan.priority : 0);
         const held = moment === 'main' && heldForYourTurn(game, inst);
         if (f.spell && f.spell.kill) {
           if (held) continue;
@@ -1181,6 +1184,7 @@ const Bot = (() => {
     const f = inst.bot;
     const note = text => { if (!noted) notes.push(text); };
     if (doveCounter(game, s, inst, defOf)) { note(`cast ${inst.name}, which Dovescape countered`); return; }
+    if (!f.spell && G.isAura(inst)) return castOppAura(game, defOf, inst, target, note);
     if (!f.spell) {
       onOpp(game, () => G.move(s, iid, 'battlefield', inst.zone === 'graveyard' ? { cast: true } : {}));
       spellCast(game, s, inst, defOf, null); // prowess, "whenever you cast", cascade
@@ -1982,6 +1986,94 @@ const Bot = (() => {
     G.move(t, aura.iid, 'graveyard');
     G.log(t, `${aura.name} had nothing to enchant and went to the graveyard.`);
   }
+  // ---------- Opp's Auras ("Aura farming", Eriette, the Beguiler: archidekt.com/decks/27236441) ----------
+  // An Aura's first "Enchant …" line: which creatures it may go on ('any', 'own'), or null when it isn't a creature Aura Opp casts
+  // (Enchant player, land, Equipment, a creature card in a graveyard …).
+  function auraReach(text) {
+    const m = /^enchant ([^\n(]+)$/im.exec(text || '');
+    if (!m) return null;
+    const what = m[1].trim().toLowerCase();
+    if (/^creature you control\b/.test(what)) return 'own';
+    if (/^(?:creature|permanent|nonland permanent|artifact or creature|creature or (?:planeswalker|vehicle|artifact)|creature, land, or planeswalker)$/.test(what)) return 'any';
+    return null;
+  }
+  // Bad for the creature it's on: Arrest, Imprisoned in the Moon, -X/-X, goad, Necrotic Plague's "sacrifice this creature".
+  const auraHurts = bonus => !!(bonus.goad || bonus.cantAttack || bonus.cantBlock || bonus.loseAll || bonus.noAbilities || bonus.pow < 0 || bonus.monarchControls
+    || (bonus.lines || []).some(l => /\bsacrifice this creature\b|\bdestroy this creature\b/i.test(l)));
+  // Eriette, the Beguiler on table t.
+  const hasEriette = (t, defOf) => !!t && !!t.zones && permanents(t).some(c => oracleLines(c, defOf).some(l => NEAR.ERIETTE.test(l)));
+  // Where Opp's Aura would go: { target: { inst, st } (your creature) | null (its own best creature), priority }, or null (nowhere worth it).
+  // With Eriette out, an Aura goes on your best nonland creature it would take (mana value up to the Aura's).
+  function oppAuraPlan(game, inst, you, defOf) {
+    const s = game.bot.s;
+    const text = oracleText(inst, defOf);
+    const reach = auraReach(text);
+    if (!reach) return null;
+    const bonus = attachBonus(text);
+    const own = creatures(s, c => !c.faceDown && c !== inst);
+    if (reach === 'any' && hasEriette(s, defOf)) {
+      const mv = cmcOfInst(inst, defOf);
+      const take = bestTarget(you.filter(c => cmcOfInst(c.inst, defOf) <= mv && !G.isLand(c.inst)));
+      if (take) return { target: take, priority: 6 };
+    }
+    if (auraHurts(bonus)) {
+      if (reach !== 'any') return null;
+      const hit = bestTarget(you);
+      return hit && value(hit.st) >= 3 ? { target: hit, priority: 4 } : null;
+    }
+    return own.length ? { target: null, priority: 0 } : null;
+  }
+  // Opp's Aura resolves: on your creature (target; it stays on Opp's table with aura.enchanting = { pid: 'you', … }, see syncAuras),
+  // or attached to its own best creature. Eriette's steal is done by syncAuras.
+  function castOppAura(game, defOf, inst, target, note) {
+    const s = game.bot.s;
+    const bonus = attachBonus(oracleText(inst, defOf));
+    onOpp(game, () => G.move(s, inst.iid, 'battlefield', inst.zone === 'graveyard' ? { cast: true } : {}));
+    spellCast(game, s, inst, defOf, null); // "whenever you cast" (Pearl-Ear, Killian, enchantresses)
+    if (inst.zone !== 'battlefield') return note(`cast ${inst.name}`);
+    if (target && target.inst && target.inst.zone === 'battlefield' && game.cards[target.inst.iid] === target.inst) {
+      inst.enchanting = { pid: 'you', iid: target.inst.iid, name: target.inst.name, bonus };
+      G.log(s, `Opp's ${inst.name} is on your ${target.inst.name}.`);
+      note(`cast ${inst.name} on your ${target.inst.name}`);
+      syncAuras(game);
+      return;
+    }
+    const best = creatures(s, c => !c.faceDown && c !== inst).sort((a, b) => value(stats(b, factsOf(b, defOf))) - value(stats(a, factsOf(a, defOf))))[0];
+    if (!best || auraHurts(bonus)) {
+      G.move(s, inst.iid, 'graveyard');
+      G.log(s, `Opp's ${inst.name} had nothing to enchant and went to the graveyard.`);
+      return note(`cast ${inst.name}`);
+    }
+    G.attach(s, inst.iid, best.iid, bonus);
+    note(`cast ${inst.name} on its ${best.name}`);
+  }
+  // Eriette, the Beguiler: "Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value
+  // less than or equal to that Aura's mana value, gain control of that permanent for as long as that Aura is attached to it."
+  // from: the host's table; to: the Aura's. Returns the taken permanent (now on table to, with the Aura attached), or null.
+  function eriettesTake(from, to, aura, host, defOf) {
+    if (!hasEriette(to, defOf) || G.isLand(host) || cmcOfInst(host, defOf) > cmcOfInst(aura, defOf)) return null;
+    const bonus = (aura.enchanting && aura.enchanting.bonus) || attachBonus(oracleText(aura, defOf));
+    const mine = gainControl(from, host.iid, to, defOf);
+    if (!mine) return null;
+    delete aura.enchanting;
+    G.attach(to, aura.iid, mine.iid, bonus);
+    if (mine.boosts) { delete mine.boosts['you:' + aura.iid]; delete mine.boosts['opp:' + aura.iid]; if (!Object.keys(mine.boosts).length) delete mine.boosts; } // its bonus from across the table, now attached here
+    mine.eriette = aura.iid; // back to its owner once this Aura isn't on it (eriettesReturn)
+    G.log(to, `Eriette, the Beguiler: gained control of ${mine.name} with ${aura.name}.`);
+    return mine;
+  }
+  // A permanent Eriette took goes back to table back once its Aura is gone or attached to something else.
+  function eriettesReturn(t, back, defOf) {
+    for (const iid of [...t.zones.battlefield]) {
+      const c = t.cards[iid];
+      if (!c || !c.eriette) continue;
+      const aura = t.cards[c.eriette];
+      if (aura && aura.zone === 'battlefield' && aura.attachedTo === c.iid) continue;
+      const home = gainControl(t, c.iid, back, defOf);
+      if (home) { delete home.eriette; G.log(back, `${home.name} came back: the Aura that took it with Eriette is gone.`); }
+    }
+  }
+
   function atNextEnd(game, t, item) {
     game.atEnd = [...(game.atEnd || []), { who: roleOf(t), ...item }];
   }
@@ -2664,7 +2756,7 @@ const Bot = (() => {
     BOLAS_PW_CAST: /^when you cast a bolas planeswalker spell, exile this card from your graveyard\. .+$/i, // Dark Intimations (not applied)
     EVELYN_PLAY: /^once each turn, you may play a card from exile with a collection counter on it .+$/i, // (the exile row makes your own card playable)
     PRINCE_THRALLS: /^whenever a permanent an opponent controls is put into a graveyard, .+$/i, // (not applied)
-    ERIETTE: /^whenever an aura you control becomes attached to a nonland permanent an opponent controls .+$/i, // (not applied)
+    ERIETTE: /^whenever an aura you control becomes attached to a nonland permanent an opponent controls .+$/i, // (syncAuras: eriettesTake / eriettesReturn)
     LARA_RAID: /^at end of combat on your turn, if you attacked this turn, create a treasure token\.?$/i, // Lara Croft (endOfCombat)
     FOURTEENTH_COPY: /^you may have .+ enter as a copy of a doctor card in your graveyard .+$/i, // (not applied)
     STOIC_ANGEL: /^players can't untap more than one creature during their untap steps\.?$/i, // (not applied)
@@ -31734,6 +31826,11 @@ const Bot = (() => {
         if (mine) { G.attach(game, iid, mine.iid, { ...b, kw: [...(b.kw || []), MUST_ATTACK] }); G.log(game, `${a.name}: you're the monarch, so you control ${mine.name}.`); }
         continue;
       }
+      // Eriette, the Beguiler (yours): the first time this Aura is seen on Opp's permanent.
+      if (!a.enchanting.seen) {
+        a.enchanting.seen = true;
+        if (eriettesTake(s, game, a, host, lastDefOf)) continue;
+      }
       if (b.fealty) b = { ...b, cantAttack: true };
       // Martial Impetus: "… each other creature that's attacking one of your opponents …" (Opp's attacks you, so none are)
       const lines = (b.lines || []).filter(l => !/attacking one of your opponents/i.test(l)).map(l => l.replace(/\byou gain (\w+) life\b/i, "the aura's controller gains $1 life"));
@@ -31741,6 +31838,30 @@ const Bot = (() => {
       // Ghoulish Impetus, Martial Impetus: "… and is goaded." (for as long as it's enchanted)
       if (a.enchanting.bonus && a.enchanting.bonus.goad && !host.goad) host.goad = { by: 'you', forever: true, aura: iid };
     }
+    // Opp's Auras on your creatures (aura.enchanting = { pid: 'you', … }, castOppAura): your creature gets the bonus under 'opp:<aura iid>'
+    // (lines that speak for the Aura's controller, like Coercive Impetus's "you draw a card", aren't kept); Opp's Eriette takes it.
+    for (const iid of s ? [...s.zones.battlefield] : []) {
+      const a = s.cards[iid];
+      if (!a || !a.enchanting || a.enchanting.pid !== 'you') continue;
+      const host = game.cards[a.enchanting.iid];
+      if (!host || host.zone !== 'battlefield') {
+        const was = a.enchanting.name;
+        delete a.enchanting;
+        G.move(s, iid, 'graveyard');
+        G.log(s, `Opp's ${a.name} went to its graveyard: your ${was} left the battlefield.`);
+        continue;
+      }
+      if (!a.enchanting.seen) {
+        a.enchanting.seen = true;
+        if (eriettesTake(game, s, a, host, lastDefOf)) continue;
+      }
+      const b = a.enchanting.bonus || {};
+      const { goad, monarchControls, lines, ...rest } = b;
+      const kept = (lines || []).filter(l => !/\byou\b|\bcontroller\b/i.test(l));
+      const shown = { ...rest, label: `Opp's ${a.name}` }; // the tag on your card
+      host.boosts = { ...host.boosts, ['opp:' + iid]: kept.length ? { ...shown, lines: kept } : shown };
+    }
+    if (s) { eriettesReturn(game, s, lastDefOf); eriettesReturn(s, game, lastDefOf); }
     // Fealty to the Realm on a creature you took: back to Opp once Opp is the monarch (the aura stays on it).
     for (const iid of s ? [...game.zones.battlefield] : []) {
       const a = game.cards[iid];
@@ -35542,7 +35663,7 @@ const Bot = (() => {
     declareAttack, endOfCombat, afterDeath, spellCast, spellResolve, spellTax, lifeChanged, proliferate, monarchOf, takeMonarch,
     extraCombat, playerHit, witherCounters, keywordNumbers, kwN, becameBlocked, tappedWatch, oppStation, broodOk, payBrood, manaSpent, giftGiven, artifactTokens,
     targetEffect, targetFilter, canTarget, applyTarget, damagePlayer, oppTarget, enterEffects,
-    equipAlt, equipText, setResponder, getResponder, isInstantSpeed, resumeTurn, resolveStack, counterStack, oppCounters, doveCounter, oppInstantAt, pickBlocks, castOptions, castOne, blockTriggers, combatTappers, oppCombatTaps, tapChoices, beginCombat, spellModes, runModes, refreshGrants, spellPump, regenerates, combatTrigger, endStepTriggers, returnable, oppDiscards, colorsOf, create, beginTurn, resolveOppAttack, endTurn, resolveYourAttack, stats, keywords, attachBonus, equipCost, runEffect, dealtDamage, landEntered, creatureEntered, enterTrigger, died, noAttack, silenced, syncAuras, combatDamage, combatDealt, destroyable, activatedAbilities, crewOf, spellEffect, fight, combat, canBlock, legalBlock, toPlayer, lifelinkGain, blockText,
+    auraReach, equipAlt, equipText, setResponder, getResponder, isInstantSpeed, resumeTurn, resolveStack, counterStack, oppCounters, doveCounter, oppInstantAt, pickBlocks, castOptions, castOne, blockTriggers, combatTappers, oppCombatTaps, tapChoices, beginCombat, spellModes, runModes, refreshGrants, spellPump, regenerates, combatTrigger, endStepTriggers, returnable, oppDiscards, colorsOf, create, beginTurn, resolveOppAttack, endTurn, resolveYourAttack, stats, keywords, attachBonus, equipCost, runEffect, dealtDamage, landEntered, creatureEntered, enterTrigger, died, noAttack, silenced, syncAuras, combatDamage, combatDealt, destroyable, activatedAbilities, crewOf, spellEffect, fight, combat, canBlock, legalBlock, toPlayer, lifelinkGain, blockText,
     yourCreatures, botStats, sick, isPlaneswalker, loyaltyOf, damagePlaneswalker, phaseTriggers, attackWatch, blockWatch, hitOf, TOUGH_DMG, DEFENDER_ATTACKS, selfDiscount, wipeVictims, bestNumber,
     searchSpec, searchable, applySearch, applyScry, crackFetches, ARTIFACT_TOKENS, faceOracle,
     yourAttackBlocks, finishYourAttack, ninjutsu, ninjutsuOf, flashbackOf, graveAltCost, graveAltSac, abilityActivated, bestColor, applyDig, autoMoveCards,

@@ -153,25 +153,13 @@
     cards = (await Store.get('cards')) || {};
     history = (await Store.get('history')) || {};
     if (!state) {
-      // First time on this device: start with the demo profiles (demo.json), or an empty one
-      // if they can't be loaded (offline, or index.html opened as a file).
-      const demo = await loadDemo();
-      const profiles = demo ? demo.profiles : [newProfile('Me')];
-      if (demo) { cards = demo.cards; history = demo.history; }
+      // First time on this device: one empty profile (log in on the welcome screen to bring your own data).
+      const profiles = [newProfile('Me')];
       state = { version: 1, activeProfileId: profiles[0].id, settings: { ignoreBasics: true, lastPriceRefresh: 0, lastBackup: Date.now() }, profiles };
       await saveNow();
     }
     migrateProxies(state.profiles);
     state.profiles.forEach(p => { if (!p.wishlist) p.wishlist = []; });
-  }
-
-  async function loadDemo() {
-    try {
-      const res = await fetch('demo.json');
-      return res.ok ? Backup.parse(await res.text()) : null;
-    } catch (e) {
-      return null;
-    }
   }
 
   let saveTimer;
@@ -299,6 +287,15 @@
     }
   }
 
+  // Card info from a backup or the account: newer copies win, but are merged into what this device
+  // already has so fields a backup doesn't carry are kept.
+  function mergeCards(incoming) {
+    for (const [id, c] of Object.entries(incoming || {})) {
+      if (!cards[id]) cards[id] = c;
+      else if ((c.updatedAt || 0) > (cards[id].updatedAt || 0)) cards[id] = { ...cards[id], ...c };
+    }
+  }
+
   // Replaces this device's data with the account's. Card info and price history are merged.
   async function applyCloud(res) {
     let data;
@@ -310,11 +307,17 @@
     }
     state.profiles = data.profiles;
     if (!state.profiles.some(p => p.id === state.activeProfileId)) state.activeProfileId = state.profiles[0].id;
-    for (const [id, c] of Object.entries(data.cards)) {
-      if (!cards[id] || (c.updatedAt || 0) > (cards[id].updatedAt || 0)) cards[id] = c;
-    }
+    mergeCards(data.cards);
     for (const [id, h] of Object.entries(data.history)) mergeHistory(id, h);
     migrateProxies(state.profiles);
+    // Selections, the card popup and Undo point at rows of the data just replaced: drop them.
+    ui.deckSel.clear();
+    ui.lastDeckPick = null;
+    ui.selected.clear();
+    ui.lastPick = null;
+    ui.undo = null;
+    ui.cardCtx = null;
+    if ($('#modal')) $('#modal').hidden = true;
     state.profiles.forEach(p => { if (!p.wishlist) p.wishlist = []; });
     account.rev = res.rev;
     account.hash = textHash(cloudText());
@@ -327,18 +330,66 @@
     render();
   }
 
+  // ---------- welcome screen ----------
+  // Shown on opening the app when you aren't logged in: Log in, Create account, or Continue as guest
+  // (remembered on this device in state.settings.guest, so it isn't shown again; the Account & backup tab still has Log in).
+  const needsWelcome = () => !account && !state.settings.guest;
+  function renderWelcome() {
+    let box = $('#welcome');
+    if (!needsWelcome()) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'welcome';
+      box.className = 'modal welcome';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-labelledby', 'welcomeTitle');
+      document.body.appendChild(box);
+    }
+    const kind = ui.welcomeForm || 'login';
+    const register = kind === 'register';
+    box.innerHTML = `<div class="modal-box welcome-box">
+      <h2 id="welcomeTitle">Welcome to MTG Tracker</h2>
+      <p class="muted">Log in to get your collection and decks on every device, or try it out as a guest. A guest's cards are saved only in this browser.</p>
+      <div class="seg welcome-tabs" role="tablist">
+        <button role="tab" aria-selected="${!register}" class="${register ? '' : 'active'}" data-action="welcomeForm" data-kind="login">Log in</button>
+        <button role="tab" aria-selected="${register}" class="${register ? 'active' : ''}" data-action="welcomeForm" data-kind="register">Create new account</button>
+      </div>
+      <form class="account-form welcome-form" data-form="${kind}">
+        <input name="email" type="email" autocomplete="email" placeholder="Email" required>
+        <input name="password" type="password" autocomplete="${register ? 'new-password' : 'current-password'}" ${register ? 'minlength="8"' : ''} placeholder="Password${register ? ' (8+ characters)' : ''}" required>
+        ${register ? '<input name="password2" type="password" autocomplete="new-password" minlength="8" placeholder="Password again" required>' : ''}
+        <button class="btn">${register ? 'Create account' : 'Log in'}</button>
+        ${register ? '<p class="muted small">There\'s no password reset, so keep your password somewhere safe.</p>' : ''}
+      </form>
+      <p class="welcome-msg small" id="welcomeMsg" role="status" aria-live="polite"></p>
+      <div class="welcome-guest"><button class="btn ghost" data-action="continueAsGuest">Continue as guest</button></div>
+    </div>`;
+    const first = box.querySelector('input[name=email]');
+    if (first) first.focus();
+  }
+  // A message on the welcome screen (it covers the status bar).
+  function welcomeMsg(text, kind) {
+    const el = $('#welcomeMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'welcome-msg small ' + (kind || 'muted');
+  }
+
   async function logIn(form, register) {
     const email = form.elements.email.value.trim();
     const password = form.elements.password.value;
     const server = archidektRelay();
-    if (!server) { setStatus('Set up the relay on the Import tab first. Accounts are saved there.', 'warn'); return; }
-    if (register && password !== form.elements.password2.value) { setStatus("The two passwords don't match.", 'warn'); return; }
+    if (!server) { setStatus('Set up the relay on the Import tab first. Accounts are saved there.', 'warn'); welcomeMsg("Accounts aren't set up in this copy of the app. Continue as guest for now.", 'warn'); return; }
+    if (register && password !== form.elements.password2.value) { setStatus("The two passwords don't match.", 'warn'); welcomeMsg("The two passwords don't match.", 'warn'); return; }
     setStatus(register ? 'Creating your account…' : 'Logging in…');
+    welcomeMsg(register ? 'Creating your account…' : 'Logging in…');
     try {
       const res = await (register ? Account.register : Account.login)(server, email, password);
       account = { server, email: email.toLowerCase(), token: res.token, rev: 0, hash: null };
       await saveAccount();
       ui.accountForm = null;
+      renderWelcome(); // logged in: the welcome screen closes
       const cloud = await Account.pull(account);
       setStatus(register ? 'Account created. This device\'s data is being saved to it.' : 'Logged in.', 'ok');
       setTimeout(() => setStatus(''), 4000);
@@ -347,6 +398,7 @@
       else push(); // a new or empty account starts with this device's data
     } catch (e) {
       setStatus(e.message, 'error');
+      welcomeMsg(e.message, 'bad');
     }
   }
 
@@ -535,6 +587,8 @@
       }
       ui.tab = 'decks';
       ui.deckId = res.deckId;
+      ui.deckSel.clear();
+      ui.lastDeckPick = null;
       ui.compareId = state.activeProfileId;
       window.history.replaceState(window.history.state, '', navHash());
       render();
@@ -1373,6 +1427,8 @@
     const prof = profile();
     const deck = prof.decks.find(d => d.id === ui.deckId);
     if (!deck) { ui.deckId = null; return renderDeckList(); }
+    // Ticked cards are row numbers of one deck: a different deck starts with none ticked.
+    if (ui.selDeckId !== deck.id) { ui.deckSel.clear(); ui.lastDeckPick = null; ui.selDeckId = deck.id; }
     const compare = profile(ui.compareId);
     const st = deckStatus(deck, compare);
     const pct = st.total ? Math.round(st.have / st.total * 100) : 0;
@@ -2050,11 +2106,18 @@
     }
     if (target === 'collection' && f.mode.value === 'replace' &&
       !confirm(`Replace ${prof.name}'s whole collection (${plural(prof.collection.length, 'entry')}) with this list?`)) return;
+    if (ui.busy) {
+      out.innerHTML = `<div class="panel bad">Prices are being updated right now. Try the import again in a moment.</div>`;
+      return;
+    }
 
+    const profId = prof.id;
     ui.busy = true;
     form.querySelector('button.big').disabled = true;
     try {
       const { rows, missing } = await resolveEntries(entries);
+      // An account sync may have replaced the data while the cards were looked up: write to the current copy.
+      const prof = profile(profId);
       let summary;
       if (target === 'collection') {
         const use = f.maybe.checked ? rows : rows.filter(r => r.inDeck);
@@ -2070,12 +2133,15 @@
           prof.decks.push(deck);
         } else {
           deck = prof.decks.find(d => d.id === f.deckId.value);
+          if (!deck) throw new Error('that deck no longer exists (it was deleted, maybe on another device)');
           deck.cards = deckCards;
         }
         deck.updatedAt = Date.now();
         if (f.alsoCollection.checked) addToCollection(prof, rows.filter(r => r.inDeck));
         summary = `Saved deck "${deck.name}" (${plural(deckCards.reduce((s, r) => s + r.qty, 0), 'card')})${f.alsoCollection.checked ? ' and added it to your collection' : ''}.`;
         ui.deckId = deck.id;
+        ui.deckSel.clear();
+        ui.lastDeckPick = null;
       }
       await saveNow();
       setStatus(summary, 'ok');
@@ -2211,9 +2277,7 @@
         while (state.profiles.some(x => x.name === name)) name = `${p.name} (${n++})`;
         state.profiles.push({ ...p, id: uid(), name });
       }
-      for (const [id, c] of Object.entries(data.cards || {})) {
-        if (!cards[id] || (c.updatedAt || 0) > (cards[id].updatedAt || 0)) cards[id] = c;
-      }
+      mergeCards(data.cards);
       for (const [id, h] of Object.entries(data.history || {})) mergeHistory(id, h);
     }
     migrateProxies(state.profiles);
@@ -2424,7 +2488,7 @@
     missingToWishlist: () => {
       const prof = profile();
       const deck = currentDeck();
-      const st = deckStatus(deck, prof);
+      const st = deckStatus(deck, profile(ui.compareId)); // the same "Check against" collection as the button's count
       let added = 0;
       for (const m of st.missing) {
         const k = m.name.toLowerCase();
@@ -2550,13 +2614,29 @@
     },
     undoRemove: () => {
       if (!ui.undo) return;
-      const prof = profile(ui.undo.profileId);
-      const deck = ui.undo.deckId && prof.decks.find(d => d.id === ui.undo.deckId);
+      const prof = state.profiles.find(p => p.id === ui.undo.profileId);
+      const deck = prof && ui.undo.deckId && prof.decks.find(d => d.id === ui.undo.deckId);
+      if (!prof || (ui.undo.deckId && !deck)) {
+        ui.undo = null;
+        setStatus(prof ? "Couldn't put the cards back: that deck was deleted." : "Couldn't put the cards back: that collection was removed.", 'warn');
+        setTimeout(() => setStatus(''), 4000);
+        return;
+      }
       if (deck) {
         deck.cards = ui.undo.deckCards;
         deck.updatedAt = Date.now();
+        // The selection held row numbers of the shorter list.
+        ui.deckSel.clear();
+        ui.lastDeckPick = null;
       } else if (ui.undo.rows) {
-        addToCollection(prof, ui.undo.rows);
+        // Put the removed entries back as they were (proxies, printing, when added), not as an import.
+        for (const r of ui.undo.rows) {
+          const same = prof.collection.find(x => rowKey(x) === rowKey(r));
+          if (same) {
+            same.qty = (same.qty || 0) + (r.qty || 0);
+            same.proxyQty = (same.proxyQty || 0) + (r.proxyQty || 0);
+          } else prof.collection.push(r);
+        }
       }
       ui.undo = null;
       save();
@@ -2565,7 +2645,7 @@
       setTimeout(() => setStatus(''), 3000);
     },
     openDeck: el => { ui.deckId = el.dataset.id; ui.compareId = state.activeProfileId; ui.deckSel.clear(); ui.lastDeckPick = null; render(); window.scrollTo(0, 0); },
-    closeDeck: () => { ui.deckId = null; ui.deckSel.clear(); render(); },
+    closeDeck: () => { ui.deckId = null; ui.deckSel.clear(); ui.lastDeckPick = null; render(); },
     refreshPrices: () => refreshPrices(false),
     copyMissing: async () => {
       const deck = profile().decks.find(d => d.id === ui.deckId);
@@ -2615,6 +2695,7 @@
         row[field] = Math.max(0, (row[field] || 0) + delta);
         dropEmpty(prof);
       }
+      ui.lastPick = null; // the list may re-sort, so a Shift-click range would start from another card
       save();
       render();
       if (!$('#modal').hidden) openCard(id);
@@ -2643,6 +2724,8 @@
       save();
       renderBackupNote();
     },
+    welcomeForm: el => { ui.welcomeForm = el.dataset.kind; renderWelcome(); },
+    continueAsGuest: () => { state.settings.guest = true; save(); renderWelcome(); },
     accountForm: el => {
       ui.accountForm = ui.accountForm === el.dataset.formKind ? null : el.dataset.formKind;
       render();
@@ -2688,6 +2771,8 @@
       save();
       ui.tab = 'decks';
       ui.deckId = copy.id;
+      ui.deckSel.clear();
+      ui.lastDeckPick = null;
       ui.compareId = state.activeProfileId;
       render();
       setStatus(`Saved "${name}" to your decks.`, 'ok');
@@ -3010,13 +3095,17 @@
     const name = f.name.value.trim();
     const deck = currentDeck();
     if (!name || !deck) return;
+    const profId = profile().id;
     try {
       setStatus(`Looking up "${name}"…`);
       const c = (await Scryfall.named(name, false)) || (await Scryfall.named(name, true));
       if (!c) { setStatus(`Couldn't find a card called "${name}".`, 'warn'); return; }
       rememberCards([c]);
       const qty = Math.max(1, parseInt(f.qty.value, 10) || 1);
-      addCardToDeck(deck, c, qty);
+      // Look the deck up again: a sync during the lookup replaces the deck objects.
+      const now = profile(profId).decks.find(d => d.id === deck.id);
+      if (!now) { setStatus(`"${deck.name}" no longer exists, so ${c.name} wasn't added.`, 'warn'); return; }
+      addCardToDeck(now, c, qty);
       await saveNow();
       render();
       setStatus(`Added ${qty}× ${c.name} to "${deck.name}".`, 'ok');
@@ -3030,23 +3119,28 @@
 
   // A card dragged in from Scryfall: adds 1 copy to the open deck, the wishlist, or the collection.
   async function addDroppedCard(text) {
-    const prof = profile();
-    const deck = ui.tab === 'decks' && ui.deckId ? currentDeck() : null;
+    const profId = profile().id;
+    const deckId = ui.tab === 'decks' && ui.deckId ? ui.deckId : null;
+    const tab = ui.tab;
     try {
       setStatus('Looking up the card you dropped…');
       const c = await Scryfall.fromDrop(text);
       if (!c) { setStatus("Couldn't tell which card that was. Try dragging the card's picture from its Scryfall page.", 'warn'); return; }
       rememberCards([c]);
+      // Looked up again after the wait: a sync meanwhile replaces the profile and deck objects.
+      const prof = profile(profId);
+      const deck = deckId ? prof.decks.find(d => d.id === deckId) : null;
+      if (deckId && !deck) { setStatus(`That deck no longer exists, so ${c.name} wasn't added.`, 'warn'); return; }
       if (deck) {
         addCardToDeck(deck, c, 1);
-      } else if (ui.tab === 'wishlist') {
+      } else if (tab === 'wishlist') {
         addToWishlist(prof, [{ scryfallId: c.id, name: c.name, finish: 'nonfoil', qty: 1 }]);
       } else {
         addToCollection(prof, [{ scryfallId: c.id, name: c.name, finish: 'nonfoil', qty: 1 }]);
       }
       await saveNow();
       render();
-      const where = deck ? `"${deck.name}"` : ui.tab === 'wishlist' ? `${prof.name}'s wishlist` : `${prof.name}'s collection`;
+      const where = deck ? `"${deck.name}"` : tab === 'wishlist' ? `${prof.name}'s wishlist` : `${prof.name}'s collection`;
       setStatus(`Added ${c.name} (${c.set.toUpperCase()}) to ${where}.`, 'ok');
       setTimeout(() => setStatus(''), 4000);
     } catch (err) {
@@ -3224,6 +3318,7 @@
     window.history.replaceState({ depth: navDepth }, '', navHash());
     try { account = (await Store.get('account')) || null; } catch (e) {}
     render();
+    renderWelcome(); // not logged in: Log in, Create new account or Continue as guest
     Store.persist();
     setUpOffline();
     loadSimResults();

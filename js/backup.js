@@ -55,6 +55,14 @@ const Backup = (() => {
         image: url(c.image), imageSmall: url(c.imageSmall), imageLarge: url(c.imageLarge), art: url(c.art), backImage: url(c.backImage),
         prices: { usd: price(prices.usd), usd_foil: price(prices.usd_foil), usd_etched: price(prices.usd_etched) },
         uri: url(c.uri), updatedAt: time(c.updatedAt),
+        // Kept for the Simulator and "Other printings" (without them the card info has to be fetched again).
+        oracleId: typeof c.oracleId === 'string' && /^[0-9a-f-]{36}$/i.test(c.oracleId) ? c.oracleId : null,
+        gameChanger: c.gameChanger === true,
+        power: c.power == null ? null : text(c.power), toughness: c.toughness == null ? null : text(c.toughness),
+        backPT: c.backPT == null ? null : text(c.backPT),
+        loyalty: c.loyalty == null ? null : text(c.loyalty), backLoyalty: c.backLoyalty == null ? null : text(c.backLoyalty),
+        producedMana: list(c.producedMana).filter(m => /^[WUBRGC]$/.test(m)),
+        tokens: Array.isArray(c.tokens) ? c.tokens.filter(t => t && typeof t.id === 'string' && /^[0-9a-f-]{36}$/i.test(t.id)).map(t => ({ id: t.id, name: text(t.name) })) : [],
       };
     }
 

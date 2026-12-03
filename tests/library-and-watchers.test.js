@@ -188,5 +188,7 @@ test('coverage: what the Simulator does with a card, yours and Opp\'s', () => {
   const delver = Coverage.check(defs.dfc);
   assert.equal(delver.you, 'all'); // flying, and "look at the top card" (it logs the card for you)
   const aura = Coverage.check(c('x', 'Pacifism', 'Enchantment — Aura', '{1}{W}', 2, null, "Enchant creature\nEnchanted creature can't attack or block."));
-  assert.deepEqual([aura.you, aura.opp], ['all', 'never']);
+  assert.deepEqual([aura.you, aura.opp], ['all', 'all']); // Opp casts Auras that enchant a creature (on your creature: Pacifism)
+  const curse = Coverage.check(c('y', 'Curse of Exhaustion', 'Enchantment — Aura Curse', '{2}{W}{W}', 4, null, 'Enchant player\nEnchanted player can\'t cast more than one spell each turn.'));
+  assert.equal(curse.opp, 'never'); // it doesn't cast Auras that enchant a player
 });

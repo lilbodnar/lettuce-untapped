@@ -57,3 +57,24 @@ test("keeps a deck's share link and privacy, drops a bad one", () => {
   assert.deepEqual(b.share, { id: 'ab'.repeat(12), public: false });
   assert.equal(c.share, undefined);
 });
+
+test('keeps the card fields the Simulator and "Other printings" need', () => {
+  const id = 'e856be87-6f2b-4846-87f1-53e2c1c71a16';
+  const p = { id: 'abc123', name: 'Me', collection: [card], decks: [], wishlist: [] };
+  const info = {
+    id, name: 'Mirri', oracleId: '4b3e8a2c-1d2e-4f5a-9b8c-7d6e5f4a3b2c', gameChanger: true, power: '3', toughness: '2',
+    backPT: '4/4', loyalty: null, backLoyalty: '3', producedMana: ['G', 'X'],
+    tokens: [{ id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Cat' }, { id: 'bad', name: 'Nope' }],
+  };
+  const out = Backup.parse(JSON.stringify({ app: 'mtg-tracker', profiles: [p], cards: { [id]: info }, history: {} }));
+  const c = out.cards[id];
+  assert.equal(c.oracleId, info.oracleId);
+  assert.equal(c.gameChanger, true);
+  assert.equal(c.power, '3');
+  assert.equal(c.toughness, '2');
+  assert.equal(c.backPT, '4/4');
+  assert.equal(c.loyalty, null);
+  assert.equal(c.backLoyalty, '3');
+  assert.deepEqual(c.producedMana, ['G']);
+  assert.deepEqual(c.tokens, [{ id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Cat' }]);
+});
