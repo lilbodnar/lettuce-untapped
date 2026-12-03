@@ -165,6 +165,7 @@
       chat = [];
     }
     saveGame();
+    botTurnPid = null;
     let g = null;
     try { g = await Store.get('game:' + id); } catch (e) { /* handled below */ }
     if (!g) {
@@ -334,6 +335,7 @@
     const prev = undoStack.pop();
     if (!prev) return status('Nothing to undo.');
     game = JSON.parse(prev.json);
+    botTurnPid = null; // worked out again from the restored game (see renderTurnBadge)
     game.life += remoteLife - prev.remote; // life changes other players made since then stay
     (prev.hits || []).forEach(h => Online.send({ t: 'life', d: -h.d }, h.pid));
     afterChange();
@@ -1133,7 +1135,7 @@
     });
     if (game.bot.s.stack) return openRespond();
     if (w.phase === 'main2') {
-      if (w.yoursNext) afterOppTurn();
+      if (w.yoursNext) afterOppTurn(); else setBotTurn(null);
       const msg = [w.before, res.notes.length ? `Opp ${res.notes.join(', ')}.` : ''].filter(Boolean).join(' ') || 'Opp ended its turn.';
       return status(msg + outcome(), 'ok', 10000);
     }
@@ -1698,7 +1700,7 @@
       if (game.bot.wait) Object.assign(game.bot.wait, { yoursNext, before });
     });
     if (game.bot.s.stack) return openRespond();
-    if (yoursNext) afterOppTurn();
+    if (yoursNext) afterOppTurn(); else setBotTurn(null); // Opp went first: your turn is already set up
     const msg = [before, notes.length ? `Opp ${notes.join(', ')}.` : ''].filter(Boolean).join(' ') || 'Opp didn\'t do anything this turn.';
     status(msg + outcome(), 'ok', 10000);
   }
@@ -3380,13 +3382,17 @@
     botTurnPid = pid;
     renderTurnBadge();
   }
+  // After Undo or reopening a saved game botTurnPid is unknown: Opp waiting for your blocks, your
+  // tap target or your answer on its turn (wait.yoursNext is only set on its turn) means it's Opp's turn.
+  const oppWaitingOnYou = () => !!(game.bot && (game.bot.pending || game.bot.tapChoice
+    || (game.bot.wait && typeof game.bot.wait.yoursNext === 'boolean')));
   function renderTurnBadge() {
     const badge = $('#turnBadge');
     const table = $('#table');
     if (!badge || !game) return;
     let who = null; // null: nobody yet; 'me'; or another player's pid
     if (isOnline()) who = !activePid ? null : activePid === Online.id() ? 'me' : activePid;
-    else if (hasBot()) who = botTurnPid || 'me';
+    else if (hasBot()) who = botTurnPid || (oppWaitingOnYou() ? focusPid() : 'me');
     badge.textContent = !who ? '' : who === 'me' ? '▶ Your turn' : `⏳ ${nameOf(who)}'s turn`;
     badge.className = 'turn-badge' + (who === 'me' ? ' me' : who ? ' them' : '');
     badge.hidden = !who;

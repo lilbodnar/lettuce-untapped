@@ -1503,7 +1503,10 @@
       ${deckSharePanel(deck)}
       ${deckCheckPanel(deck)}
       ${simRecordPanel(deck)}
-      ${marks ? deckSelectionBar() : `<p class="muted small">Showing ${esc(compare.name)}'s cards. Switch back to your own collection to mark cards as Official or Proxy.</p>`}
+      <div class="deck-sticky">
+        ${marks ? deckSelectionBar() : `<p class="muted small">Showing ${esc(compare.name)}'s cards. Switch back to your own collection to mark cards as Official or Proxy.</p>`}
+        ${categoryBar(deck)}
+      </div>
       <form class="add-card" data-form="addDeckCard">
         <input name="name" list="acList" placeholder="Add a card to this deck by name… (or drag one in from Scryfall)" autocomplete="off" data-input="autocomplete" required>
         <datalist id="acList"></datalist>
@@ -1511,7 +1514,6 @@
         <button class="btn">Add to deck</button>
       </form>
       <details class="panel"><summary>Deck value over time</summary>${Charts.line(valueSeries(deckRows), { height: 180 })}</details>
-      ${categoryBar(deck)}
       <div class="deck-columns ${ui.deckView === 'grid' ? 'single' : ''}">${sections || '<div class="empty">Nothing missing. You have every card in this deck.</div>'}</div>`;
   }
 

@@ -415,9 +415,13 @@ legend { color: var(--muted); padding: 0 .4rem; }
 .deck-section.drop-target { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .tile-wrap .move-btn { display: block; width: 100%; margin-top: .4rem; }
 
+/* the selection bar and the category bar stick to the top together (two sticky bars at the same spot would cover each other) */
+.deck-sticky { position: sticky; top: 58px; z-index: 5; }
+.deck-sticky .selbar { position: static; margin-bottom: .4rem; }
+
 /* empty categories you can move cards into */
 .cat-bar {
-  position: sticky; top: 58px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
   margin: 0 0 .8rem; padding: .45rem .6rem; border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
 }
 .cat-drop {
