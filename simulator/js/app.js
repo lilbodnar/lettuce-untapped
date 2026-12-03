@@ -57,6 +57,7 @@
   let sentDefs = new Set(); // card ids already sent to the other players
   let chat = []; // { at, from, msg }, newest first
   let activePid = null; // whose turn it is
+  let botTurnPid = null; // against the computer: the computer player whose turn it is (null: yours)
   let inLobby = false; // online, before the host starts the game
   let remoteLife = 0; // total life change other players have made to you (kept through Undo)
   let hoverOpp = null;
@@ -1242,6 +1243,7 @@
       act(() => { game.skipTurn--; Game.log(game, 'You skip this turn: Opp takes an extra turn.'); });
       return oppTurn(true);
     }
+    setBotTurn(null);
     act(() => {
       delete game.offTurn;
       game.inDrawStep = true; // Xyris: the first card drawn in the draw step doesn't count
@@ -1517,6 +1519,7 @@
       const back = seatOf(p.target);
       const pick = back && !back.out ? back : p.seats.find(x => !x.out);
       act(() => { delete p.queue; delete p.thenYours; if (pick) focusSeat(pick.pid); });
+      setBotTurn(null);
       if (yours) startNextTurn();
       return;
     }
@@ -1530,6 +1533,7 @@
       return oppTurn(true);
     }
     // Against another computer player: its whole turn now.
+    setBotTurn(seat.pid);
     let res;
     act(() => {
       const A = { bot: seatBot(seat), life: seatLife(seat) };
@@ -1625,6 +1629,7 @@
 
   // Opp's whole turn. If it attacks you pick blockers first; yoursNext then starts your turn.
   function oppTurn(yoursNext) {
+    setBotTurn(focusPid());
     let res;
     act(() => {
       res = Bot.beginTurn(game, def);
@@ -2365,6 +2370,7 @@
   // opts.style: Opp's play style (Bot.STYLES).
   async function startGame(deckKey, onDraw, replace, botKey, note, opts = {}) {
     replace = replace || linkedOnline(gameMeta());
+    botTurnPid = null;
     const deck = findDeck(deckKey);
     const botDeck = botKey && findDeck(botKey);
     if (!deck || (botKey && !botDeck)) return status('That deck is no longer available.', 'error');
@@ -3159,7 +3165,7 @@
           <div class="bar-group">
             <b class="deck-name" title="${esc(game.deckName)}">${esc(game.deckName)}</b>
             <span class="turn">Turn <b id="turnNo"></b></span>
-            ${online ? '<span class="turn-badge" id="turnBadge"></span>' : ''}
+            ${online || bot ? '<span class="turn-badge" id="turnBadge" role="status" aria-live="polite"></span>' : ''}
             ${online
               ? '<button class="btn sm" data-act="attack" id="attackBtn" title="Pick creatures and what each one attacks: a player or a planeswalker. They pick their blocks (A)">Attack…</button> <button class="btn sm" data-act="pass" title="End your turn. The next player untaps and draws automatically (N)">Pass turn ▸</button>'
               : bot ? `<button class="btn sm" data-act="attack" title="Pick creatures to attack Opp with. Opp blocks and the damage is done for you (A)">Attack…</button>
@@ -3368,16 +3374,30 @@
     });
   }
 
+  // Whose turn it is, by the turn number: "Your turn" or "Opp's turn". Online it follows activePid;
+  // against the computer, botTurnPid (set while a computer player takes its turn).
+  function setBotTurn(pid) {
+    botTurnPid = pid;
+    renderTurnBadge();
+  }
+  function renderTurnBadge() {
+    const badge = $('#turnBadge');
+    const table = $('#table');
+    if (!badge || !game) return;
+    let who = null; // null: nobody yet; 'me'; or another player's pid
+    if (isOnline()) who = !activePid ? null : activePid === Online.id() ? 'me' : activePid;
+    else if (hasBot()) who = botTurnPid || 'me';
+    badge.textContent = !who ? '' : who === 'me' ? '▶ Your turn' : `⏳ ${nameOf(who)}'s turn`;
+    badge.className = 'turn-badge' + (who === 'me' ? ' me' : who ? ' them' : '');
+    badge.hidden = !who;
+    if (table) table.classList.toggle('their-turn', !!who && who !== 'me');
+  }
+
   // The other players' tables across the top. Each is scaled to fit its space and turned
   // around, so their lands are at the far edge like across a real table.
   function renderOpps() {
     const box = $('#opps');
-    const badge = $('#turnBadge');
-    if (badge) {
-      badge.textContent = !activePid ? '' : activePid === Online.id() ? 'Your turn' : `${nameOf(activePid)}'s turn`;
-      badge.className = 'turn-badge' + (activePid === Online.id() ? ' me' : '');
-      badge.hidden = !activePid;
-    }
+    renderTurnBadge();
     updateTurnButtons();
     if (!box) return;
     const list = others();

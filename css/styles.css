@@ -415,6 +415,33 @@ legend { color: var(--muted); padding: 0 .4rem; }
 .deck-section.drop-target { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
 .tile-wrap .move-btn { display: block; width: 100%; margin-top: .4rem; }
 
+/* empty categories you can move cards into */
+.cat-bar {
+  position: sticky; top: 58px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem;
+  margin: 0 0 .8rem; padding: .45rem .6rem; border-radius: 10px; background: var(--panel); border: 1px solid var(--line);
+}
+.cat-drop {
+  cursor: pointer; padding: .3rem .65rem; border-radius: 999px; font-size: .82rem;
+  background: var(--panel-2); color: inherit; border: 1px dashed var(--line);
+}
+.cat-drop:hover { border-color: var(--accent); }
+.cat-drop.new { border-style: solid; }
+.cat-drop.drop-target { border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 25%, var(--panel)); }
+
+/* removing a card from a deck */
+.row-del {
+  cursor: pointer; width: 26px; height: 26px; border-radius: 6px; font-size: .85rem; line-height: 1;
+  background: transparent; border: 1px solid transparent; color: var(--muted);
+}
+.row-del:hover, .row-del:focus { color: #fff; background: var(--bad); border-color: var(--bad); }
+.delcol { width: 2rem; text-align: right; }
+.grid .row-del {
+  position: absolute; top: 4%; right: 6%; z-index: 2;
+  background: rgba(0, 0, 0, .78); color: #fff; opacity: 0; transition: opacity .12s;
+}
+.tile-wrap:hover .row-del, .grid .row-del:focus { opacity: 1; }
+.grid .row-del:hover { background: var(--bad); }
+
 /* Official / Proxy counters: one row each, sized to the card */
 .tile-wrap { min-width: 0; }
 .counts { display: grid; gap: 3px; padding: .3rem .45rem; }

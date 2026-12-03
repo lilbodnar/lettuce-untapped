@@ -1417,6 +1417,7 @@
       // Sections are drop targets: dragging a card here moves it into this category or board.
       const target = `data-cat="${esc(g.cat)}" data-indeck="${g.inDeck ? 1 : ''}"`;
       const moveBtn = i => `<button class="btn sm ghost move-btn" data-action="moveToDeck" data-i="${i}">Move to deck</button>`;
+      const removeBtn = (i, r) => `<button class="row-del" data-action="removeDeckRow" data-i="${i}" title="Remove ${esc(cardName(r))} from this deck. Your collection isn't changed." aria-label="Remove ${esc(cardName(r))} from this deck">✕</button>`;
 
       if (ui.deckView === 'grid') {
         return `<section class="deck-section wide" ${target}>${head}<div class="grid ${ui.deckSel.size ? 'selecting' : ''}">${rows.map(r => {
@@ -1431,6 +1432,7 @@
               ${finishLabel(r.finish) ? `<span class="foil">${finishLabel(r.finish)}</span>` : ''}
               ${s ? `<span class="badges">${statusBadge(s)}</span>` : ''}
             </button>
+            ${removeBtn(i, r)}
             ${s ? deckPick(i) : moveBtn(i)}
           </div>`;
         }).join('')}</div></section>`;
@@ -1456,7 +1458,7 @@
             <td class="pickcol">${s ? deckPick(i) : ''}</td>
             <td class="qtycol">${r.qty}</td><td>${esc(cardName(r))} ${finishLabel(r.finish) ? `<span class="pill">${finishLabel(r.finish)}</span>` : ''}</td>
             <td class="manacol">${manaHtml(c.manaCost)}</td>
-            <td class="num">${money(priceOf(r.scryfallId, r.finish))}</td><td class="owncol">${status}</td></tr>`;
+            <td class="num">${money(priceOf(r.scryfallId, r.finish))}</td><td class="owncol">${status}</td><td class="delcol">${removeBtn(i, r)}</td></tr>`;
         }).join('')}</tbody></table></section>`;
     }).join('');
 
@@ -1509,6 +1511,7 @@
         <button class="btn">Add to deck</button>
       </form>
       <details class="panel"><summary>Deck value over time</summary>${Charts.line(valueSeries(deckRows), { height: 180 })}</details>
+      ${categoryBar(deck)}
       <div class="deck-columns ${ui.deckView === 'grid' ? 'single' : ''}">${sections || '<div class="empty">Nothing missing. You have every card in this deck.</div>'}</div>`;
   }
 
@@ -1570,7 +1573,7 @@
           <span class="muted small">or</span>
           <button class="btn sm danger" data-action="removeFromDeck" title="Take these cards out of this deck. Your collection isn't changed.">Remove from deck</button>
           <button class="btn sm ghost" data-action="clearDeckSelection">Clear selection</button>`
-        : '<span class="muted small">Tick cards to mark several as Official, Proxy or Neither at once. Shift-click to select a range.</span>'}
+        : '<span class="muted small">Tick cards to mark several as Official, Proxy or Neither at once, or remove them from the deck. Shift-click to select a range. Click ✕ on a card to remove just that one.</span>'}
       </div>`;
   }
 
@@ -2517,6 +2520,32 @@
       render();
       setStatus(`Removed ${plural(removed.length, 'card')} (${copies} ${copies === 1 ? 'copy' : 'copies'}) from ${deck.name}. Your collection wasn't changed.`, 'undo');
     },
+    moveToCategory: el => {
+      const deck = currentDeck();
+      if (!deck) return;
+      if (!ui.deckSel.size) {
+        setStatus('Drag a card onto a category to move it there, or tick cards first and then click the category.', 'ok');
+        setTimeout(() => setStatus(''), 4000);
+        return;
+      }
+      const picked = el.dataset.cat ? { cat: el.dataset.cat, inDeck: !!el.dataset.indeck } : askCategoryName();
+      if (picked) moveDeckCards(deck, ui.deckSel, picked.inDeck, picked.cat);
+    },
+    removeDeckRow: el => {
+      const deck = currentDeck();
+      const i = Number(el.dataset.i);
+      const row = deck && deck.cards[i];
+      if (!row) return;
+      ui.undo = { profileId: profile().id, deckId: deck.id, deckCards: deck.cards.slice() };
+      deck.cards = deck.cards.filter((r, j) => j !== i);
+      deck.updatedAt = Date.now();
+      // Row numbers after this one shift down by one, so rebuild the selection.
+      ui.deckSel = new Set([...ui.deckSel].filter(j => j !== i).map(j => (j > i ? j - 1 : j)));
+      ui.lastDeckPick = null;
+      save();
+      render();
+      setStatus(`Removed ${row.qty > 1 ? `${row.qty}× ` : ''}${cardName(row)} from ${deck.name}. Your collection wasn't changed.`, 'undo');
+    },
     undoRemove: () => {
       if (!ui.undo) return;
       const prof = profile(ui.undo.profileId);
@@ -2835,19 +2864,22 @@
     document.addEventListener('dragend', () => { ui.internalDrag = false; ui.dragDeckIndex = null; clearDropTargets(); });
     document.addEventListener('dragover', e => {
       if (ui.dragDeckIndex == null) return;
-      const section = e.target.closest && e.target.closest('.deck-section[data-cat]');
+      const section = e.target.closest && e.target.closest('.deck-section[data-cat], .cat-drop');
       clearDropTargets();
-      if (section) section.classList.add('drop-target');
+      if (section) { section.classList.add('drop-target'); e.preventDefault(); }
     });
 
     window.addEventListener('drop', e => {
       e.preventDefault();
       if (ui.dragDeckIndex != null) {
-        const section = e.target.closest && e.target.closest('.deck-section[data-cat]');
+        const section = e.target.closest && e.target.closest('.deck-section[data-cat], .cat-drop');
         const i = ui.dragDeckIndex;
         ui.dragDeckIndex = null;
         clearDropTargets();
-        if (section) moveDeckCard(currentDeck(), i, !!section.dataset.indeck, section.dataset.cat);
+        if (section && section.matches('.cat-drop') && !section.dataset.cat) {
+          const picked = askCategoryName();
+          if (picked) moveDeckCard(currentDeck(), i, picked.inDeck, picked.cat);
+        } else if (section) moveDeckCard(currentDeck(), i, !!section.dataset.indeck, section.dataset.cat);
         return;
       }
       if (ui.internalDrag) return;
@@ -2889,11 +2921,57 @@
       .find(t => front.includes(t)) || 'Other';
   }
 
+  // Categories offered as drop targets when no card is in them right now, so an emptied
+  // category (say Commander, after dragging the commander out by mistake) can be used again.
+  const STANDARD_CATS = ['Commander', 'Creature', 'Land', 'Instant', 'Sorcery', 'Artifact', 'Enchantment', 'Planeswalker', 'Battle', 'Ramp', 'Removal', 'Card Draw'];
+  const STANDARD_BOARDS = ['Maybeboard', 'Sideboard'];
+
+  function categoryBar(deck) {
+    const shownDeck = new Set(deck.cards.filter(r => r.inDeck).map(r => ((r.categories && r.categories[0]) || 'Other').toLowerCase()));
+    const shownBoards = new Set(deck.cards.filter(r => !r.inDeck).map(r => ((r.categories || []).find(c => /maybe|side/i.test(c)) || (r.categories && r.categories[0]) || '').toLowerCase()));
+    const chip = (cat, inDeck) => `<button class="cat-drop" data-action="moveToCategory" data-cat="${esc(cat)}" data-indeck="${inDeck ? 1 : ''}">${esc(cat)}</button>`;
+    const cats = STANDARD_CATS.filter(c => !shownDeck.has(c.toLowerCase())).map(c => chip(c, true));
+    const boards = STANDARD_BOARDS.filter(c => !shownBoards.has(c.toLowerCase())).map(c => chip(c, false));
+    return `<div class="cat-bar">
+      <span class="muted small" title="Drag a card onto one of these, or tick cards and click one">Move to category:</span>
+      ${cats.join('')}${boards.join('')}
+      <button class="cat-drop new" data-action="moveToCategory" data-cat="" data-indeck="1">+ New category…</button>
+    </div>`;
+  }
+
+  // Moves several deck cards at once (by index) into a category or board.
+  function moveDeckCards(deck, indices, toDeck, category) {
+    let moved = 0;
+    // Highest index first: merging a card into an existing row removes it from the list.
+    for (const i of [...indices].sort((a, b) => b - a)) if (moveRow(deck, i, toDeck, category)) moved++;
+    if (!moved) return;
+    deck.updatedAt = Date.now();
+    ui.deckSel.clear();
+    ui.lastDeckPick = null;
+    save();
+    render();
+    setStatus(`Moved ${plural(moved, 'card')} to ${category}.`, 'ok');
+    setTimeout(() => setStatus(''), 3000);
+  }
+
   // Moves a deck card into the main deck (under a category) or out to a board like Maybeboard.
   function moveDeckCard(deck, i, toDeck, category) {
     const r = deck.cards[i];
-    if (!r) return;
-    if (r.inDeck === toDeck && (!category || (r.categories || [])[0] === category)) return;
+    if (!r || !moveRow(deck, i, toDeck, category)) return;
+    deck.updatedAt = Date.now();
+    ui.deckSel.clear();
+    ui.lastDeckPick = null;
+    save();
+    render();
+    setStatus(`Moved ${cardName(r)} to ${toDeck ? `the deck${category ? ` (${category})` : ''}` : category || 'Maybeboard'}.`, 'ok');
+    setTimeout(() => setStatus(''), 3000);
+  }
+
+  // Changes one row's category or board; returns false when it was already there.
+  function moveRow(deck, i, toDeck, category) {
+    const r = deck.cards[i];
+    if (!r) return false;
+    if (r.inDeck === toDeck && (!category || (r.categories || [])[0] === category)) return false;
     if (toDeck) {
       const cat = category || (r.categories || []).find(c => !/maybe|side/i.test(c)) || typeCategory(cards[r.scryfallId] || {});
       const same = deck.cards.find(x => x !== r && x.inDeck && x.scryfallId === r.scryfallId && x.finish === r.finish && (x.categories || [])[0] === cat);
@@ -2908,13 +2986,13 @@
       r.inDeck = false;
       r.categories = [category || 'Maybeboard'];
     }
-    deck.updatedAt = Date.now();
-    ui.deckSel.clear();
-    ui.lastDeckPick = null;
-    save();
-    render();
-    setStatus(`Moved ${cardName(r)} to ${toDeck ? `the deck${category ? ` (${category})` : ''}` : category || 'Maybeboard'}.`, 'ok');
-    setTimeout(() => setStatus(''), 3000);
+    return true;
+  }
+
+  // Asks for a new category's name; a name with "maybe" or "side" in it is a board outside the deck.
+  function askCategoryName() {
+    const name = (prompt('New category name (e.g. Ramp, Removal, Commander)') || '').trim();
+    return name ? { cat: name, inDeck: !/maybe|side/i.test(name) } : null;
   }
 
   // Adds copies of a Scryfall card to a deck, filed under its main card type.

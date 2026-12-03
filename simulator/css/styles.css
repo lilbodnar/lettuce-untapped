@@ -430,6 +430,13 @@ body.peek .side { position: relative; z-index: 51; }
 .online-chip .link-btn { margin-left: .3rem; }
 .turn-badge { font-size: .78rem; font-weight: 700; padding: 2px 9px; border-radius: 99px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
 .turn-badge.me, .opp .turn-badge { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+/* the top-bar badge: green on your turn, red while another player's turn is going */
+#turnBadge { font-size: .85rem; padding: 3px 11px; }
+#turnBadge.me { background: var(--ok); color: #0d1f14; }
+#turnBadge.them { background: var(--bad); color: #fff; border-color: transparent; animation: turn-pulse 1.6s ease-in-out infinite; }
+.table.their-turn { box-shadow: inset 0 0 0 3px var(--bad); }
+@keyframes turn-pulse { 50% { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) { #turnBadge.them { animation: none; } }
 
 .table.online .board { grid-template-columns: calc(var(--cw) * 2 + 44px) 1fr 260px; grid-template-rows: minmax(0, 1fr) minmax(0, 1.15fr); }
 .table.online .opps { grid-column: 1 / 3; grid-row: 1; }
