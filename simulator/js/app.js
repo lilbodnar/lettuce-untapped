@@ -4977,9 +4977,14 @@
       { label: 'Mill…', action: () => libraryAction('mill') },
       ...(appMode ? [{ label: 'Shuffle library', action: () => act(() => Game.shuffle(game)) }] : []),
       { sep: true },
-      ...(appMode ? [{ label: 'Roll a d20', action: () => roll(20) }] : []),
       { label: 'Flip a coin', action: () => roll(2) },
-      { label: 'Roll a d6', action: () => roll(6) },
+      ...[4, 6, 8, 10, 12, 20, 100].map(n => ({ label: `Roll a d${n}`, action: () => roll(n) })),
+      { label: 'Roll a die with any number of sides…', action: async () => {
+        const n = Math.floor(Number(await ask('How many sides?', 20)));
+        if (!n) return;
+        if (n < 2 || n > 1000) return status('Pick between 2 and 1000 sides.', 'warn');
+        roll(n);
+      } },
       { sep: true },
       { label: 'Extra combat (attack again)', action: () => act(() => Bot.extraCombat(game)) },
       { label: 'Proliferate', action: () => act(() => Bot.proliferate(game, hasBot() ? game.bot.s : null)) },
