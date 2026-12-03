@@ -12,9 +12,10 @@ const Scryfall = (() => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   async function request(path, body) {
-    const wait = lastRequest + GAP_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    lastRequest = Date.now();
+    // Each request takes the next free slot, so requests started together still go out GAP_MS apart.
+    const at = Math.max(Date.now(), lastRequest + GAP_MS);
+    lastRequest = at;
+    if (at > Date.now()) await sleep(at - Date.now());
 
     const opts = { headers: { Accept: 'application/json' } };
     if (body) {
@@ -27,8 +28,9 @@ const Scryfall = (() => {
       await sleep(1000);
       return request(path, body);
     }
-    const data = await res.json();
-    if (!res.ok && res.status !== 404) throw new Error(data.details || `Scryfall error ${res.status}`);
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* an error page that isn't JSON (Scryfall down) */ }
+    if (!res.ok && res.status !== 404) throw new Error((data && data.details) || `Scryfall isn't answering right now (error ${res.status}). Try again in a few minutes.`);
     return res.ok ? data : null;
   }
 

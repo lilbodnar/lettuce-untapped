@@ -49,7 +49,8 @@ async function networkFirst(req, url) {
     const res = await fetch(req);
     if (res.ok) {
       const clean = url.origin + url.pathname;
-      await cache.put(clean, res.clone());
+      // Saving can fail (storage full); the fresh copy is still what's shown.
+      try { await cache.put(clean, res.clone()); } catch (e) { /* kept only for this visit */ }
     }
     return res;
   } catch (err) {
@@ -69,7 +70,7 @@ async function cachedImage(req) {
   try {
     const res = await fetch(req.url, { mode: 'cors' });
     if (res.ok) {
-      await cache.put(req.url, res.clone());
+      try { await cache.put(req.url, res.clone()); } catch (e) { trimImages(cache, true); } // storage full: make room
       trimImages(cache);
     }
     return res;
@@ -78,11 +79,13 @@ async function cachedImage(req) {
   }
 }
 
-// Keeps the newest MAX_IMAGES. Checked every 100 new images, since listing the cache isn't free.
+// Keeps the newest MAX_IMAGES. Checked with the first new image each time the worker starts (the browser stops
+// it often, so a count alone might never reach 100) and every 100 after that, since listing the cache isn't free.
+// now: storage is full, so check straight away.
 let added = 0;
 let trimming = false;
-async function trimImages(cache) {
-  if (trimming || ++added % 100) return;
+async function trimImages(cache, now = false) {
+  if (trimming || (!now && ++added % 100 !== 1)) return;
   trimming = true;
   try {
     const keys = await cache.keys();

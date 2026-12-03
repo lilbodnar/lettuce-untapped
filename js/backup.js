@@ -55,14 +55,17 @@ const Backup = (() => {
         image: url(c.image), imageSmall: url(c.imageSmall), imageLarge: url(c.imageLarge), art: url(c.art), backImage: url(c.backImage),
         prices: { usd: price(prices.usd), usd_foil: price(prices.usd_foil), usd_etched: price(prices.usd_etched) },
         uri: url(c.uri), updatedAt: time(c.updatedAt),
-        // Kept for the Simulator and "Other printings" (without them the card info has to be fetched again).
-        oracleId: typeof c.oracleId === 'string' && /^[0-9a-f-]{36}$/i.test(c.oracleId) ? c.oracleId : null,
-        gameChanger: c.gameChanger === true,
-        power: c.power == null ? null : text(c.power), toughness: c.toughness == null ? null : text(c.toughness),
-        backPT: c.backPT == null ? null : text(c.backPT),
-        loyalty: c.loyalty == null ? null : text(c.loyalty), backLoyalty: c.backLoyalty == null ? null : text(c.backLoyalty),
-        producedMana: list(c.producedMana).filter(m => /^[WUBRGC]$/.test(m)),
-        tokens: Array.isArray(c.tokens) ? c.tokens.filter(t => t && typeof t.id === 'string' && /^[0-9a-f-]{36}$/i.test(t.id)).map(t => ({ id: t.id, name: text(t.name) })) : [],
+        // Kept for the Simulator and "Other printings" (without them the card info has to be fetched again). Only when the
+        // backup has them: the Simulator fetches a card again when one is missing, so a made-up default would stop that.
+        ...('oracleId' in c && typeof c.oracleId === 'string' && /^[0-9a-f-]{36}$/i.test(c.oracleId) ? { oracleId: c.oracleId } : {}),
+        ...(typeof c.gameChanger === 'boolean' ? { gameChanger: c.gameChanger } : {}),
+        ...('power' in c ? { power: c.power == null ? null : text(c.power) } : {}),
+        ...('toughness' in c ? { toughness: c.toughness == null ? null : text(c.toughness) } : {}),
+        ...('backPT' in c ? { backPT: c.backPT == null ? null : text(c.backPT) } : {}),
+        ...('loyalty' in c ? { loyalty: c.loyalty == null ? null : text(c.loyalty) } : {}),
+        ...('backLoyalty' in c ? { backLoyalty: c.backLoyalty == null ? null : text(c.backLoyalty) } : {}),
+        ...(Array.isArray(c.producedMana) ? { producedMana: c.producedMana.filter(m => /^[WUBRGC]$/.test(m)) } : {}),
+        ...(Array.isArray(c.tokens) ? { tokens: c.tokens.filter(t => t && typeof t.id === 'string' && /^[0-9a-f-]{36}$/i.test(t.id)).map(t => ({ id: t.id, name: text(t.name) })) } : {}),
       };
     }
 

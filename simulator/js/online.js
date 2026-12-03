@@ -130,6 +130,13 @@ const Online = (() => {
 
   function acceptGuest(c) {
     c.on('open', () => {
+      // The same player coming back (a reload keeps their id): this connection replaces the old one, which may not have closed yet.
+      const old = guests.get(c.peer);
+      if (old && old !== c) {
+        guests.delete(c.peer);
+        players = players.filter(p => p.pid !== c.peer);
+        try { old.close(); } catch (e) { /* already gone */ }
+      }
       if (guests.size >= MAX_PLAYERS - 1) {
         c.send({ t: 'full' });
         setTimeout(() => c.close(), 500);
@@ -141,9 +148,10 @@ const Online = (() => {
       setState('connected');
       rosterChanged();
     });
-    c.on('data', m => fromGuest(c.peer, m));
-    c.on('close', () => dropGuest(c.peer));
-    c.on('error', () => dropGuest(c.peer));
+    c.on('data', m => { if (guests.get(c.peer) === c) fromGuest(c.peer, m); });
+    // Only this connection's own player leaves (not one that has since reconnected on a new connection).
+    c.on('close', () => { if (guests.get(c.peer) === c) dropGuest(c.peer); });
+    c.on('error', () => { if (guests.get(c.peer) === c) dropGuest(c.peer); });
   }
 
   function dropGuest(pid) {

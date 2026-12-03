@@ -95,16 +95,20 @@ const DeckCheck = (() => {
         add('No commander found. Put your commander in a category called "Commander".');
       } else {
         if (commanders.length > 2) add('A deck can have at most two commanders (with Partner or a Background):', commanders.map(nameOf));
+        // A Background is a commander alongside one that says "Choose a Background".
+        const choosesBackground = commanders.some(r => /\bchoose a background\b/i.test((cardOf(r) || {}).oracle || ''));
         const notCommander = commanders.filter(r => {
           const card = cardOf(r);
           if (!card || !card.typeLine) return false;
           const front = card.typeLine.split('//')[0];
           const legendary = /legendary/i.test(front) && /creature/i.test(front);
+          if (choosesBackground && /legendary/i.test(front) && /\bbackground\b/i.test(front)) return false;
           return !legendary && !/can be your commander/i.test(card.oracle || '');
         });
         if (notCommander.length) add("Your commander has to be a legendary creature (or say it can be your commander):", notCommander.map(nameOf));
         const identity = new Set(commanders.flatMap(r => (cardOf(r) && cardOf(r).colorIdentity) || []));
-        const outside = deck.filter(r => {
+        // Until every commander's card info has arrived its colors aren't known, so nothing is called outside them yet.
+        const outside = commanders.some(r => !cardOf(r) || !cardOf(r).colorIdentity) ? [] : deck.filter(r => {
           const card = cardOf(r);
           return card && (card.colorIdentity || []).some(k => !identity.has(k));
         });

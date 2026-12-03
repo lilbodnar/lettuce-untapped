@@ -292,7 +292,11 @@
   function mergeCards(incoming) {
     for (const [id, c] of Object.entries(incoming || {})) {
       if (!cards[id]) cards[id] = c;
-      else if ((c.updatedAt || 0) > (cards[id].updatedAt || 0)) cards[id] = { ...cards[id], ...c };
+      else if ((c.updatedAt || 0) > (cards[id].updatedAt || 0)) {
+        // Newer info wins, but a field the incoming copy doesn't have (or has empty) keeps what's here.
+        const keep = Object.fromEntries(Object.entries(c).filter(([, v]) => v != null));
+        cards[id] = { ...cards[id], ...keep };
+      }
     }
   }
 
@@ -1741,6 +1745,18 @@
           <li>Click <b>Download</b> and drop the file below — or click <b>Copy</b> and paste it in the box.</li>
         </ol>
       </details>
+      <details class="panel">
+        <summary>How to export from Moxfield</summary>
+        <p class="muted small">Easiest: copy the deck's address from your browser (<code>https://moxfield.com/decks/…</code>) and paste it in <b>Load from Archidekt or Moxfield</b> above. The deck has to be <b>Public</b> or <b>Unlisted</b> on Moxfield. Its commander and boards come along.</p>
+        <p class="muted small">Or as text:</p>
+        <ol>
+          <li>Go to <b>moxfield.com</b> and open your deck.</li>
+          <li>Click <b>More</b> (the <b>⋯</b> button by the deck name), then <b>Export</b>.</li>
+          <li>Pick <b>Copy for Moxfield</b> (it keeps each card's set, number and foil), or <b>Download</b> a .txt file.</li>
+          <li>Paste it in the box below, or drop the file. Sideboard and maybeboard cards are kept out of the deck.</li>
+          <li>The text has no categories, so after importing, move your commander into a <b>Commander</b> category on the deck's page (or load the deck by its link instead).</li>
+        </ol>
+      </details>
       <form class="panel" data-form="import">
         <div class="dropzone" id="dropzone">
           <b>Drop your Archidekt .txt file here</b> or <label class="linklike">choose a file<input type="file" accept=".txt,text/plain" id="fileInput" hidden></label>
@@ -2117,7 +2133,8 @@
     try {
       const { rows, missing } = await resolveEntries(entries);
       // An account sync may have replaced the data while the cards were looked up: write to the current copy.
-      const prof = profile(profId);
+      const prof = state.profiles.find(p => p.id === profId);
+      if (!prof) { setStatus('That collection was removed (by a sync from another device) while the cards were looked up, so nothing was imported.', 'warn'); return; }
       let summary;
       if (target === 'collection') {
         const use = f.maybe.checked ? rows : rows.filter(r => r.inDeck);
@@ -3103,7 +3120,7 @@
       rememberCards([c]);
       const qty = Math.max(1, parseInt(f.qty.value, 10) || 1);
       // Look the deck up again: a sync during the lookup replaces the deck objects.
-      const now = profile(profId).decks.find(d => d.id === deck.id);
+      const now = (state.profiles.find(p => p.id === profId) || { decks: [] }).decks.find(d => d.id === deck.id);
       if (!now) { setStatus(`"${deck.name}" no longer exists, so ${c.name} wasn't added.`, 'warn'); return; }
       addCardToDeck(now, c, qty);
       await saveNow();
@@ -3128,7 +3145,8 @@
       if (!c) { setStatus("Couldn't tell which card that was. Try dragging the card's picture from its Scryfall page.", 'warn'); return; }
       rememberCards([c]);
       // Looked up again after the wait: a sync meanwhile replaces the profile and deck objects.
-      const prof = profile(profId);
+      const prof = state.profiles.find(p => p.id === profId);
+      if (!prof) { setStatus(`That collection was removed while the card was looked up, so ${c.name} wasn't added.`, 'warn'); return; }
       const deck = deckId ? prof.decks.find(d => d.id === deckId) : null;
       if (deckId && !deck) { setStatus(`That deck no longer exists, so ${c.name} wasn't added.`, 'warn'); return; }
       if (deck) {

@@ -37,7 +37,7 @@
 
   let tracker = null; // { profiles, cards, activeProfileId, source }
   let local = { decks: [], cards: {} };
-  let ui = { tab: 'decks', oddsDeck: null, oddsOnDraw: false, oddsCategory: '', oddsPicked: [], cardW: 92, autoTap: false, recentCounters: [] };
+  let ui = { tab: 'decks', oddsDeck: null, oddsOnDraw: false, oddsCategory: '', oddsPicked: [], cardW: 92, autoTap: false, autoDraw: true, recentCounters: [] };
   let game = null;
   // Saved games, newest first: [{ id, deckName, deckKey, turn, life, createdAt, updatedAt,
   //   online: { role, code, myId, activePid, players: [names] } | null }]. Each game's table is stored as 'game:<id>'.
@@ -117,7 +117,7 @@
   function saveNow() {
     clearTimeout(saveTimer);
     saveGame();
-    Store.set('ui', { oddsDeck: ui.oddsDeck, oddsOnDraw: ui.oddsOnDraw, cardW: ui.cardW, autoTap: ui.autoTap, upkeepOff: ui.upkeepOff, condenseTokens: ui.condenseTokens, recentCounters: ui.recentCounters, playerName: ui.playerName, botYou: ui.botYou, botOpp: ui.botOpp, botFirst: ui.botFirst, onlineDeck: ui.onlineDeck, hostCode: ui.hostCode, joinCode: ui.joinCode, gameId });
+    Store.set('ui', { oddsDeck: ui.oddsDeck, oddsOnDraw: ui.oddsOnDraw, cardW: ui.cardW, autoTap: ui.autoTap, autoDraw: ui.autoDraw, upkeepOff: ui.upkeepOff, condenseTokens: ui.condenseTokens, recentCounters: ui.recentCounters, playerName: ui.playerName, botYou: ui.botYou, botOpp: ui.botOpp, botFirst: ui.botFirst, onlineDeck: ui.onlineDeck, hostCode: ui.hostCode, joinCode: ui.joinCode, gameId });
   }
 
   const gameMeta = () => games.find(g => g.id === gameId) || null;
@@ -274,6 +274,7 @@
     if (wasSearching && game) act(() => Game.shuffle(game));
   }
 
+  let askCancel = null; // the open ask() prompt's Cancel, for Undo
   function ask(title, value, type = 'number') {
     return new Promise(resolve => {
       openModal(`<form class="ask" id="askForm"><h3>${esc(title)}</h3>
@@ -283,7 +284,9 @@
       const input = form.v;
       input.focus();
       input.select();
-      const done = v => { modal.hidden = true; modalBox.innerHTML = ''; resolve(v); };
+      const done = v => { if (askCancel === cancel) askCancel = null; modal.hidden = true; modalBox.innerHTML = ''; resolve(v); };
+      const cancel = () => resolve(null); // closed some other way (Undo): answered as Cancel
+      askCancel = cancel;
       form.onsubmit = e => { e.preventDefault(); done(type === 'number' ? Number(input.value) : input.value); };
       form.querySelector('[data-ask=cancel]').onclick = () => done(null);
     });
@@ -336,7 +339,7 @@
   function undo() {
     const prev = undoStack.pop();
     if (!prev) return status('Nothing to undo.');
-    if (!modal.hidden) { viewer = null; closeModal(); } // a prompt about the state being undone (blocks, targets) no longer applies (no shuffle-on-close act: it would land on the undo stack)
+    if (!modal.hidden) { viewer = null; closeModal(); if (askCancel) { const c = askCancel; askCancel = null; c(); } } // a prompt about the state being undone (blocks, targets) no longer applies (no shuffle-on-close act: it would land on the undo stack)
     game = JSON.parse(prev.json);
     botTurnPid = null; // worked out again from the restored game (see renderTurnBadge)
     game.life += remoteLife - prev.remote; // life changes other players made since then stay
@@ -1256,12 +1259,12 @@
     act(() => {
       delete game.offTurn;
       game.inDrawStep = true; // Xyris: the first card drawn in the draw step doesn't count
-      Game.nextTurn(game);
+      Game.nextTurn(game, { draw: ui.autoDraw !== false });
       delete game.inDrawStep;
       // Opp's Emrakul, the Promised End: Opp controlled that turn (you did nothing), now your extra turn.
       for (; game.lostTurn > 0; game.lostTurn--) {
         Game.log(game, 'That turn was controlled by Opp (nothing was done); now your extra turn.');
-        Game.nextTurn(game);
+        Game.nextTurn(game, { draw: ui.autoDraw !== false });
       }
       if (hasBot()) Bot.endGoads(game, 'you'); // goads you made last turn wear off
       Bot.upkeepDraws(game); // Arcane Denial: "at the beginning of the next turn's upkeep"
@@ -1532,13 +1535,14 @@
       // Back to the player you picked as your target (a computer player's turn against you put that one in focus).
       const back = seatOf(p.target);
       const pick = back && !back.out ? back : p.seats.find(x => !x.out);
-      act(() => { delete p.queue; delete p.thenYours; if (pick) focusSeat(pick.pid); });
+      act(() => { delete p.queue; delete p.thenYours; delete p.current; if (pick) focusSeat(pick.pid); });
       setBotTurn(null);
       if (yours) startNextTurn();
       return;
     }
     const seat = p.seats[p.queue[0]];
-    act(() => { p.queue.shift(); });
+    // p.current: the seat whose turn is going, until it's done. Undo back to before its turn ends puts it back in the queue (resumePod).
+    act(() => { p.current = p.queue.shift(); });
     if (seat.out || game.life <= 0) return nextPodSeat();
     const target = podTarget(seat);
     if (target === 'you') {
@@ -1550,6 +1554,7 @@
     setBotTurn(seat.pid);
     let res;
     act(() => {
+      delete p.current; // its whole turn happens in this step
       const A = { bot: seatBot(seat), life: seatLife(seat) };
       const D = { bot: seatBot(target), life: seatLife(target) };
       res = Autoplay.botTurn(A, D, def);
@@ -1564,6 +1569,8 @@
   // The computer players' round goes on from where it stopped, unless it's waiting on you or about to go on by itself.
   function resumePod() {
     if (!isPod() || !game.pod.queue || podTimer || game.bot.pending || game.bot.tapChoice || game.bot.s.stack) return false;
+    // Undone back into a seat's turn (or before it began): that seat goes again instead of being skipped.
+    if (game.pod.current != null) { const p = game.pod; act(() => { p.queue.unshift(p.current); delete p.current; }); }
     nextPodSeat();
     return true;
   }
@@ -3210,6 +3217,7 @@
               : '<button class="btn sm" data-act="next-turn" title="Untap, then draw (N)">Next turn</button>'}
             <button class="btn sm ghost" data-act="draw" title="Draw a card (D)">Draw</button>
             <button class="btn sm ghost" data-act="untap" title="Untap everything (U)">Untap all</button>
+            <button class="btn sm ghost" data-act="wheel" title="Shuffle your hand and graveyard into your library, then draw 7 (Timetwister, Wheel of Fortune). Undo takes it back">Wheel</button>
             ${appMode ? '' : '<button class="btn sm ghost" data-act="mulligan">Mulligan</button>'}
             <button class="btn sm ghost" data-act="token">Token…</button>
             <button class="btn sm ghost" data-act="scry" title="Look at the top cards of your library: scry, or put them in any order">Scry…</button>
@@ -3227,6 +3235,7 @@
             <div class="life energy" id="energyBox" title="Energy ({E})" hidden><span>⚡</span><button data-act="energy" data-d="-1">−</button><b id="energyNo"></b><button data-act="energy" data-d="1">+</button></div>
             <span class="opp-stat" id="monarchNo" title="You're the monarch: you draw a card at the end of your turn. A player whose creature deals you combat damage takes it." hidden>👑 Monarch</span>
             <label class="toggle" title="When you play a spell, tap the lands it needs (uses floating mana first)"><input type="checkbox" data-act="autotap" ${ui.autoTap ? 'checked' : ''}> Auto-tap lands</label>
+            <label class="toggle" title="At the start of your turn, draw your card for the turn. Off: you click Draw yourself"><input type="checkbox" data-act="autodraw" ${ui.autoDraw !== false ? 'checked' : ''}> Auto-draw</label>
             <label class="toggle" title="At the start of your turn, highlight cards with upkeep triggers until you click Done"><input type="checkbox" data-act="upkeephelp" ${ui.upkeepOff ? '' : 'checked'}> Upkeep reminders</label>
             <label class="toggle" title="Tokens that are exactly alike (same counters, tapped or not) show as one card with how many there are. Clicking it acts on one of them"><input type="checkbox" data-act="condense" ${ui.condenseTokens ? 'checked' : ''}> Condense tokens</label>
             ${bot ? `<label class="toggle" title="Opp's spells wait while you could answer them with an instant, and Opp counters and removes things on your turn"><input type="checkbox" data-act="respondhelp" ${ui.respond === false ? '' : 'checked'}> Responses</label>` : ''}
@@ -6203,6 +6212,7 @@
       case 'next-turn': return nextTurn();
       case 'draw': return act(() => Game.drawCards(game, 1));
       case 'untap': return act(() => Game.untapAll(game));
+      case 'wheel': return act(() => Game.wheel(game));
       case 'mulligan': return act(() => Game.mulligan(game));
       case 'undo': return undo();
       case 'clear-mana': return act(() => { Game.MANA.forEach(k => { game.mana[k] = 0; }); });
@@ -6288,6 +6298,7 @@
   document.addEventListener('input', e => {
     if (e.target.dataset.act === 'size') { ui.cardW = Number(e.target.value); renderBoard(); }
     if (e.target.dataset.act === 'condense') { ui.condenseTokens = e.target.checked; saveSoon(); renderBoard(); }
+    if (e.target.dataset.act === 'autodraw') { ui.autoDraw = e.target.checked; saveSoon(); status(ui.autoDraw ? 'Auto-draw is on: you draw at the start of each turn.' : 'Auto-draw is off: click Draw at the start of your turn.'); }
     if (e.target.dataset.act === 'autotap') { ui.autoTap = e.target.checked; saveSoon(); status(ui.autoTap ? 'Auto-tap is on: playing a spell taps the lands it needs.' : 'Auto-tap is off.'); }
     if (e.target.dataset.act === 'respondhelp') {
       ui.respond = e.target.checked;

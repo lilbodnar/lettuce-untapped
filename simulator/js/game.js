@@ -715,13 +715,16 @@ const Game = (() => {
   // Pays need from pool mana and units. forced: sources already being tapped (filter sources and
   // what paid for them), whose leftover mana is used first. Returns the plan or null.
   function payWith(need, units, pool, forced, fromPool) {
-    const pips = need.pips.filter(p => {
-      const c = p.colors.find(k => pool[k] > 0);
-      if (!c) return true;
+    // Pool mana goes to the pips with the fewest choices first ({W} before {W/U}), and a hybrid pip takes the color with the most left.
+    const fromPoolPaid = new Set();
+    for (const p of [...need.pips].sort((a, b) => a.colors.length - b.colors.length)) {
+      const c = p.colors.filter(k => pool[k] > 0).sort((a, b) => pool[b] - pool[a])[0];
+      if (!c) continue;
       pool[c]--;
       fromPool++;
-      return false;
-    });
+      fromPoolPaid.add(p);
+    }
+    const pips = need.pips.filter(p => !fromPoolPaid.has(p));
     const canPay = (unit, pip) => unit.colors.some(k => pip.colors.includes(k));
     const options = pip => units.filter(u => canPay(u, pip)).length;
     pips.sort((a, b) => options(a) - options(b));
@@ -1034,7 +1037,7 @@ const Game = (() => {
       if (s.cards[iid].gemstone) {
         s.cards[iid].counters = { ...(s.cards[iid].counters || {}), luck: 1 };
         const pay = s.zones.hand.filter(i => i !== iid && !s.cards[i].leyline).sort((a, b) => (s.cards[b].cmc || 0) - (s.cards[a].cmc || 0))[0];
-        if (pay) move(s, pay, 'exile');
+        if (pay) { move(s, pay, 'exile'); s.cards[iid].gemstonePaid = pay; } // back to the library on a mulligan (takeBackLeylines)
       }
       move(s, iid, 'battlefield', { put: true });
       s.cards[iid].leylineStart = true;
@@ -1045,6 +1048,9 @@ const Game = (() => {
   // Before a mulligan: the ones that began on the battlefield go back with the hand.
   function takeBackLeylines(s) {
     for (const iid of s.zones.battlefield.filter(i => s.cards[i].leylineStart)) {
+      const paid = s.cards[iid].gemstonePaid;
+      if (paid && s.cards[paid] && s.cards[paid].zone === 'exile') move(s, paid, 'library');
+      delete s.cards[iid].gemstonePaid;
       move(s, iid, 'library');
       delete s.cards[iid].leylineStart;
     }
@@ -1126,6 +1132,15 @@ const Game = (() => {
     let at = -1;
     hand.forEach((id, i) => { if (handOrder(s.cards[id], inst) <= 0) at = i; });
     hand.splice(at + 1, 0, iid);
+  }
+
+  // A wheel (Timetwister, Wheel of Fortune style): your hand and graveyard go into your library, it's shuffled, and you draw seven.
+  function wheel(s) {
+    const back = [...s.zones.hand, ...s.zones.graveyard];
+    back.forEach(iid => move(s, iid, 'library'));
+    shuffle(s);
+    drawCards(s, 7);
+    log(s, `Wheel: shuffled your hand and graveyard (${back.length} card${back.length === 1 ? '' : 's'}) into your library and drew 7.`);
   }
 
   function shuffle(s) {
@@ -1358,6 +1373,7 @@ const Game = (() => {
   }
 
   function resetForZoneChange(inst) {
+    delete inst.eriette; // Eriette, the Beguiler's hold on it ends (bot.js)
     inst.tapped = false;
     inst.tappedFor = null; // mana it already made stays in the pool
     delete inst.filterPaid;
@@ -1526,7 +1542,7 @@ const Game = (() => {
       }
       delete inst.undoPump;
     } else if (inst.zone !== 'battlefield') return null; // already resolved: undo what it did by hand
-    if (inst.zone === 'battlefield') move(s, inst.iid, inst.commander && !spell ? 'command' : 'graveyard');
+    if (inst.zone === 'battlefield') move(s, inst.iid, inst.commander && !spell ? 'command' : 'graveyard', { countered: true });
     const msg = `${inst.name} was countered (${spell ? 'its effect is undone' : `now in the ${ZONE_NAMES[inst.zone]}`}); its mana stays spent.`;
     log(s, msg);
     return msg;
@@ -1541,14 +1557,17 @@ const Game = (() => {
     if (from === 'graveyard' && to !== 'graveyard') s.graveLeftTurn = s.turn; // Primary Research, Relic Retriever: "if a card left your graveyard this turn"
     // Countered as it's cast (hooks.casting, Opp's counterspell): it never arrives. Its mana stays spent.
     if (to === 'battlefield' && !opts.put && (from === 'hand' || from === 'command' || opts.cast) && !isLand(inst) && !opts.faceDown && hooks.casting && hooks.casting(s, inst)) {
-      if (from !== 'command') return move(s, iid, 'graveyard');
+      if (from !== 'command') return move(s, iid, 'graveyard', { countered: true }); // not a discard
       inst.castCount = (inst.castCount || 0) + 1; // the tax still goes up
       log(s, `${inst.name} was countered and stays in the command zone.`);
       return;
     }
     // "If that creature would die this turn, exile it instead" (Bleed Dry), and The Darkness Crystal's
     // "If a nontoken creature an opponent controls would die, instead exile it".
-    if (from === 'battlefield' && to === 'graveyard' && !inst.faceDown && isCreature(inst)) {
+    // opts.countered: a spell countered on the stack (counterLast, Opp's counterspells). It never was a permanent, so it doesn't die,
+    // isn't discarded, and buyback/rebound don't apply.
+    const ctr = !!opts.countered;
+    if (from === 'battlefield' && to === 'graveyard' && !ctr && !inst.faceDown && isCreature(inst)) {
       if (inst.exileIfDies) to = 'exile';
       else if (hooks.wouldDie) to = hooks.wouldDie(s, inst) || to;
     }
@@ -1557,18 +1576,18 @@ const Game = (() => {
     // A finality counter (Shuri's Fabricator): "If a permanent with a finality counter on it would die, exile it instead."
     if (from === 'battlefield' && to === 'graveyard' && (inst.counters || {}).finality > 0) to = 'exile';
     // Madness: a discarded card can go to exile instead, to be cast from there.
-    if (from === 'hand' && to === 'graveyard' && hooks.discard) to = hooks.discard(s, inst) || to;
+    if (from === 'hand' && to === 'graveyard' && !ctr && hooks.discard) to = hooks.discard(s, inst) || to;
     // Dauthi Voidwalker (the opponent's): "If a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it."
     if (to === 'graveyard' && from !== 'graveyard' && !inst.token && hooks.graveInstead && hooks.graveInstead(s, inst)) { to = 'exile'; inst.voidCounter = true; }
     // Rebound (Terramorph): cast from your hand, it's exiled as it resolves, to be cast again at your next upkeep (bot.js's upkeepSuspend).
     // Gravestorm (Ominous Harvest): permanents put into a graveyard from the battlefield this turn.
     // Welcome the Dead: "cards that were put into your graveyard from your hand or library this turn" (mill counts too)
-    if ((from === 'hand' || from === 'library') && to === 'graveyard') noteHandLibGrave(s);
-    if (from === 'battlefield' && to === 'graveyard' && !inst.faceDown) { if (s.toGraveTurn !== s.turn) { s.toGraveTurn = s.turn; s.toGraveN = 0; } s.toGraveN++; }
+    if ((from === 'hand' || from === 'library') && to === 'graveyard' && !ctr) noteHandLibGrave(s);
+    if (from === 'battlefield' && to === 'graveyard' && !ctr && !inst.faceDown) { if (s.toGraveTurn !== s.turn) { s.toGraveTurn = s.turn; s.toGraveN = 0; } s.toGraveN++; }
     // Buyback (Capsize): the paid-for spell goes back to its owner's hand.
-    if (from === 'battlefield' && to === 'graveyard' && inst.boughtBack && /\b(instant|sorcery)\b/i.test(inst.typeLine || '')) { delete inst.boughtBack; to = 'hand'; }
+    if (from === 'battlefield' && to === 'graveyard' && !ctr && inst.boughtBack && /\b(instant|sorcery)\b/i.test(inst.typeLine || '')) { delete inst.boughtBack; to = 'hand'; }
     let rebound = false;
-    if (from === 'battlefield' && to === 'graveyard' && inst.reboundArmed && /\b(instant|sorcery)\b/i.test(inst.typeLine || '')) { to = 'exile'; rebound = true; }
+    if (from === 'battlefield' && to === 'graveyard' && !ctr && inst.reboundArmed && /\b(instant|sorcery)\b/i.test(inst.typeLine || '')) { to = 'exile'; rebound = true; }
     // Quintorius, Loremaster: "If that spell would be put into a graveyard, put it on the bottom of its owner's library instead."
     if (from === 'battlefield' && to === 'graveyard' && inst.bottomInstead && /\b(instant|sorcery)\b/i.test(inst.typeLine || '')) { delete inst.bottomInstead; return move(s, iid, 'library', { bottom: true }); }
     // Soulless Jailer: "Permanent cards in graveyards can't enter the battlefield." (s.graveLocked, bot.js's refreshGrants)
@@ -1589,7 +1608,7 @@ const Game = (() => {
       if (inst.attachedTo) detach(s, iid);
     }
     if (from === 'battlefield' && to !== 'battlefield') {
-      inst.lastInfo = { counters: info.counters, pump: info.pump, anthem: info.anthem, damage: info.damageTaken || 0 }; // Rapacious Guest: "equal to its power" as it left (bot.js)
+      inst.lastInfo = { counters: info.counters, pump: info.pump, anthem: info.anthem, damage: info.damage || 0 }; // Rapacious Guest: "equal to its power" as it left (bot.js)
       // A creature leaving takes nothing with it: auras go to the graveyard, equipment stays, unattached.
       for (const id of attachmentsOf(s, iid)) {
         const a = s.cards[id];
@@ -1602,7 +1621,7 @@ const Game = (() => {
     }
 
     // A commander sent to the command zone instead of the graveyard still died.
-    const died = from === 'battlefield' && (to === 'graveyard' || (to === 'command' && inst.commander)) && !inst.faceDown;
+    const died = from === 'battlefield' && !opts.countered && (to === 'graveyard' || (to === 'command' && inst.commander)) && !inst.faceDown;
     if (inst.token && to !== 'battlefield') {
       delete s.cards[iid];
       log(s, `${inst.name} token left the battlefield and is gone.`);
@@ -1773,7 +1792,8 @@ const Game = (() => {
     s.enteredCount++;
   }
 
-  function nextTurn(s) {
+  // opts.draw false: no draw for the turn (the Simulator's Auto-draw switched off; you click Draw yourself).
+  function nextTurn(s, opts = {}) {
     endCrew(s);
     endOfTurn(s);
     s.turn++;
@@ -1802,7 +1822,7 @@ const Game = (() => {
       delete c.filterPaid;
     });
     log(s, `— Turn ${s.turn} — untapped.${stunned.length ? ` ${stunned.join(', ')} stayed tapped (a stun counter came off).` : ''}`);
-    if (s.skipDraws > 0) { s.skipDraws--; log(s, 'Skipped the draw step (Fatigue).'); } else drawCards(s, 1);
+    if (s.skipDraws > 0) { s.skipDraws--; log(s, 'Skipped the draw step (Fatigue).'); } else if (opts.draw === false) log(s, "Didn't draw for the turn (Auto-draw is off): click Draw."); else drawCards(s, 1);
   }
 
   function mulligan(s) {
@@ -1939,7 +1959,7 @@ const Game = (() => {
   return {
     ZONES, ZONE_NAMES, CELL_W, CELL_H, MANA, layout, hooks, producesOf, available, enterLife, enterDraw, entersTapped, tapsOnEntry, parseCost, autoPay, manaAbility, isCreature,
     choosesType, typeChoices, choosesColor, sourceOf, costReductions, reductionCovers, discount, AFFINITY_GRANT, TARGET_DISCOUNT, GRAVE_DISCOUNT, FIRST_FLIER, TAP_PAIN, enterDiscard, entersWithCounters, doublesOf, tokenCount, endOfTurn, drawsTurnOne, isCounterspell, counterLast,
-    create, drawCards, shuffle, move, setTapped, untapAll, nextTurn, mulligan, mill,
+    create, drawCards, shuffle, wheel, move, setTapped, untapAll, nextTurn, mulligan, mill,
     counter, toggle, createToken, copyAsToken, log, isLand, count, shuffleArray, randomInt, random, setSeed, getSeed,
     beginLeylines, takeBackLeylines, LEYLINE, attach, detach, isAttachment, isAura, attachmentsOf, sortHand, isVehicle, endCrew, uncrew, emptyMana,
     place: autoPlace, arrangePiles, isWalker,

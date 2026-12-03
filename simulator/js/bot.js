@@ -1106,7 +1106,7 @@ const Bot = (() => {
       const t = game.cards[st.target];
       if (!t || t.zone !== 'battlefield') {
         G.log(s, `Opp's ${inst.name} has no target any more, so it does nothing.`);
-        G.move(s, inst.iid, 'graveyard');
+        G.move(s, inst.iid, 'graveyard', { countered: true }); // fizzled: not a discard
         return;
       }
       target = { inst: t, st: stats(t, defOf(t.id)) };
@@ -1149,7 +1149,7 @@ const Bot = (() => {
     inst.zone = st.from;
     s.zones[st.from].push(inst.iid);
     if (st.from === 'command') inst.castCount = (inst.castCount || 0) + 1;
-    else G.move(s, inst.iid, 'graveyard');
+    else G.move(s, inst.iid, 'graveyard', { countered: true }); // not a discard
     if (st.from !== 'command' && permanents(game).some(w => oracleLines(w, lastDefOf || (() => null)).some(l => NEAR.GUILE.test(l)))) { const mine = takeCard(s, inst.iid, game, 'graveyard', { quiet: true, defOf: lastDefOf }); if (mine) { G.move(game, mine.iid, 'exile'); mine.playable = { forever: true, free: true }; G.log(game, `Guile: ${mine.name} was exiled instead; you may play it for free.`); } } // Guile
     G.log(s, `Opp's ${inst.name} was countered.`);
     return inst.name;
@@ -2000,6 +2000,10 @@ const Bot = (() => {
   // Bad for the creature it's on: Arrest, Imprisoned in the Moon, -X/-X, goad, Necrotic Plague's "sacrifice this creature".
   const auraHurts = bonus => !!(bonus.goad || bonus.cantAttack || bonus.cantBlock || bonus.loseAll || bonus.noAbilities || bonus.pow < 0 || bonus.monarchControls
     || (bonus.lines || []).some(l => /\bsacrifice this creature\b|\bdestroy this creature\b/i.test(l)));
+  // A table's id, kept with it (saved games too): which table Opp's Aura on "your" creature is on. In computer-vs-computer
+  // turns (Autoplay, pods) another computer's table plays "you", so syncAuras only applies an Aura to the table it was cast at.
+  let tableIds = 0;
+  const tableId = t => t.tableId || (t.tableId = 'T' + Date.now().toString(36) + (++tableIds));
   // Eriette, the Beguiler on table t.
   const hasEriette = (t, defOf) => !!t && !!t.zones && permanents(t).some(c => oracleLines(c, defOf).some(l => NEAR.ERIETTE.test(l)));
   // Where Opp's Aura would go: { target: { inst, st } (your creature) | null (its own best creature), priority }, or null (nowhere worth it).
@@ -2032,7 +2036,7 @@ const Bot = (() => {
     spellCast(game, s, inst, defOf, null); // "whenever you cast" (Pearl-Ear, Killian, enchantresses)
     if (inst.zone !== 'battlefield') return note(`cast ${inst.name}`);
     if (target && target.inst && target.inst.zone === 'battlefield' && game.cards[target.inst.iid] === target.inst) {
-      inst.enchanting = { pid: 'you', iid: target.inst.iid, name: target.inst.name, bonus };
+      inst.enchanting = { pid: 'you', iid: target.inst.iid, name: target.inst.name, bonus, table: tableId(game) };
       G.log(s, `Opp's ${inst.name} is on your ${target.inst.name}.`);
       note(`cast ${inst.name} on your ${target.inst.name}`);
       syncAuras(game);
@@ -2050,26 +2054,47 @@ const Bot = (() => {
   // Eriette, the Beguiler: "Whenever an Aura you control becomes attached to a nonland permanent an opponent controls with mana value
   // less than or equal to that Aura's mana value, gain control of that permanent for as long as that Aura is attached to it."
   // from: the host's table; to: the Aura's. Returns the taken permanent (now on table to, with the Aura attached), or null.
-  function eriettesTake(from, to, aura, host, defOf) {
+  // game: your table (the one Opp's Auras on your creatures name, see tableId).
+  function eriettesTake(game, from, to, aura, host, defOf) {
     if (!hasEriette(to, defOf) || G.isLand(host) || cmcOfInst(host, defOf) > cmcOfInst(aura, defOf)) return null;
-    const bonus = (aura.enchanting && aura.enchanting.bonus) || attachBonus(oracleText(aura, defOf));
-    const mine = gainControl(from, host.iid, to, defOf);
+    const mine = switchSides(game, from, to, host, defOf);
     if (!mine) return null;
+    const bonus = (aura.enchanting && aura.enchanting.bonus) || attachBonus(oracleText(aura, defOf));
     delete aura.enchanting;
     G.attach(to, aura.iid, mine.iid, bonus);
-    if (mine.boosts) { delete mine.boosts['you:' + aura.iid]; delete mine.boosts['opp:' + aura.iid]; if (!Object.keys(mine.boosts).length) delete mine.boosts; } // its bonus from across the table, now attached here
+    if (mine.boosts) { delete mine.boosts['you:' + aura.iid]; delete mine.boosts['opp:' + aura.iid]; if (!Object.keys(mine.boosts).length) delete mine.boosts; }
     mine.eriette = aura.iid; // back to its owner once this Aura isn't on it (eriettesReturn)
     G.log(to, `Eriette, the Beguiler: gained control of ${mine.name} with ${aura.name}.`);
     return mine;
   }
-  // A permanent Eriette took goes back to table back once its Aura is gone or attached to something else.
-  function eriettesReturn(t, back, defOf) {
+  // A permanent moves from table from to table to (gainControl), and what's on it comes along: Auras of the table it leaves stay
+  // there, now on a creature across the table (enchanting); Auras of the table it joins that were on it across the table become
+  // plain attachments there; Equipment falls off. game: your table. Returns the permanent on table to, or null.
+  function switchSides(game, from, to, host, defOf) {
+    const stay = G.attachmentsOf(from, host.iid).map(id => from.cards[id]).filter(Boolean);
+    stay.forEach(a => G.detach(from, a.iid, true));
+    const along = permanents(to).filter(a => a.enchanting && a.enchanting.iid === host.iid && a.enchanting.pid === (from === game ? 'you' : 'bot'));
+    const keys = new Set([...stay.map(a => a.iid), ...along.flatMap(a => ['you:' + a.iid, 'opp:' + a.iid])]);
+    const mine = gainControl(from, host.iid, to, defOf);
+    if (!mine) return null;
+    if (mine.boosts) { keys.forEach(k => delete mine.boosts[k]); if (!Object.keys(mine.boosts).length) delete mine.boosts; } // re-added as they attach
+    along.forEach(a => { const b = a.enchanting.bonus || attachBonus(oracleText(a, defOf)); delete a.enchanting; G.attach(to, a.iid, mine.iid, b); });
+    for (const a of stay) {
+      if (!G.isAura(a)) continue; // Equipment: unattached, stays with its controller
+      const b = attachBonus(oracleText(a, defOf));
+      a.enchanting = to === game ? { pid: 'you', iid: mine.iid, name: mine.name, bonus: b, seen: true, table: tableId(game) } : { pid: 'bot', iid: mine.iid, name: mine.name, bonus: b, seen: true };
+    }
+    return mine;
+  }
+  // A permanent Eriette took goes back to table back once its Aura is gone or attached to something else. game: your table.
+  function eriettesReturn(game, t, back, defOf) {
     for (const iid of [...t.zones.battlefield]) {
       const c = t.cards[iid];
       if (!c || !c.eriette) continue;
+      if (!c.owner) { delete c.eriette; continue; } // its owner's again (it died or was bounced and came back): nothing to give back
       const aura = t.cards[c.eriette];
       if (aura && aura.zone === 'battlefield' && aura.attachedTo === c.iid) continue;
-      const home = gainControl(t, c.iid, back, defOf);
+      const home = switchSides(game, t, back, c, defOf);
       if (home) { delete home.eriette; G.log(back, `${home.name} came back: the Aura that took it with Eriette is gone.`); }
     }
   }
@@ -31791,8 +31816,9 @@ const Bot = (() => {
   // stays on your side, and Opp's creature gets its bonus (Arrest: can't attack or block) under the
   // key 'you:<aura iid>'. Once that creature is gone the aura goes to your graveyard.
   // Run after anything that changes either battlefield.
-  function syncAuras(game) {
+  function syncAuras(game, again = 1) {
     const s = game.bot && game.bot.s;
+    const ids0 = (game.nextId || 0) + ((s && s.nextId) || 0); // gainControl gives the moved card a new id: something changed sides
     if (s) {
       for (const c of Object.values(s.cards)) {
         if (!c.boosts) continue;
@@ -31800,6 +31826,14 @@ const Bot = (() => {
         if (!Object.keys(c.boosts).length) delete c.boosts;
       }
       for (const c of Object.values(s.cards)) if (c.goad && c.goad.aura) delete c.goad; // set again below while the aura stays
+      // A creature that changed sides (Eriette, gainControl) doesn't keep a bonus from across the table: 'you:' only on Opp's cards, 'opp:' only on yours.
+      for (const [t, k] of [[game, 'you:'], [s, 'opp:']]) {
+        for (const c of Object.values(t.cards)) {
+          if (!c.boosts) continue;
+          Object.keys(c.boosts).filter(x => x.startsWith(k)).forEach(x => delete c.boosts[x]);
+          if (!Object.keys(c.boosts).length) delete c.boosts;
+        }
+      }
       // Opp's Contract (Scriv) on your creature: gone with the token.
       for (const c of Object.values(game.cards)) {
         if (!c.boosts) continue;
@@ -31829,7 +31863,7 @@ const Bot = (() => {
       // Eriette, the Beguiler (yours): the first time this Aura is seen on Opp's permanent.
       if (!a.enchanting.seen) {
         a.enchanting.seen = true;
-        if (eriettesTake(s, game, a, host, lastDefOf)) continue;
+        if (eriettesTake(game, s, game, a, host, lastDefOf)) continue;
       }
       if (b.fealty) b = { ...b, cantAttack: true };
       // Martial Impetus: "… each other creature that's attacking one of your opponents …" (Opp's attacks you, so none are)
@@ -31843,6 +31877,7 @@ const Bot = (() => {
     for (const iid of s ? [...s.zones.battlefield] : []) {
       const a = s.cards[iid];
       if (!a || !a.enchanting || a.enchanting.pid !== 'you') continue;
+      if (a.enchanting.table && a.enchanting.table !== tableId(game)) continue; // on another table's creature (see tableId)
       const host = game.cards[a.enchanting.iid];
       if (!host || host.zone !== 'battlefield') {
         const was = a.enchanting.name;
@@ -31853,7 +31888,7 @@ const Bot = (() => {
       }
       if (!a.enchanting.seen) {
         a.enchanting.seen = true;
-        if (eriettesTake(game, s, a, host, lastDefOf)) continue;
+        if (eriettesTake(game, game, s, a, host, lastDefOf)) continue;
       }
       const b = a.enchanting.bonus || {};
       const { goad, monarchControls, lines, ...rest } = b;
@@ -31861,7 +31896,7 @@ const Bot = (() => {
       const shown = { ...rest, label: `Opp's ${a.name}` }; // the tag on your card
       host.boosts = { ...host.boosts, ['opp:' + iid]: kept.length ? { ...shown, lines: kept } : shown };
     }
-    if (s) { eriettesReturn(game, s, lastDefOf); eriettesReturn(s, game, lastDefOf); }
+    if (s) { eriettesReturn(game, game, s, lastDefOf); eriettesReturn(game, s, game, lastDefOf); }
     // Fealty to the Realm on a creature you took: back to Opp once Opp is the monarch (the aura stays on it).
     for (const iid of s ? [...game.zones.battlefield] : []) {
       const a = game.cards[iid];
@@ -31872,6 +31907,7 @@ const Bot = (() => {
       const theirs = gainControl(game, host.iid, s, lastDefOf);
       if (theirs) { a.enchanting = { pid: 'bot', iid: theirs.iid, name: theirs.name, bonus: b }; G.log(game, `${a.name}: Opp is the monarch, so it controls ${theirs.name}.`); }
     }
+    if (again > 0 && (game.nextId || 0) + ((s && s.nextId) || 0) !== ids0) syncAuras(game, again - 1);
   }
 
   // "Put a +1/+1 counter on each other creature you control. Those creatures gain trample until end
