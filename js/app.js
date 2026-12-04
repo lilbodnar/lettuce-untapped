@@ -2755,7 +2755,9 @@
       renderBackupNote();
     },
     welcomeForm: el => { ui.welcomeForm = el.dataset.kind; renderWelcome(); },
-    continueAsGuest: () => { state.settings.guest = true; save(); renderWelcome(); },
+    // A guest owns nothing yet, so don't count basic lands as owned either (the deck tiles would say "You own 30%").
+    // The "Count basic lands as owned" checkbox can turn it back on.
+    continueAsGuest: () => { state.settings.guest = true; state.settings.ignoreBasics = false; save(); renderWelcome(); render(); },
     accountForm: el => {
       ui.accountForm = ui.accountForm === el.dataset.formKind ? null : el.dataset.formKind;
       render();
