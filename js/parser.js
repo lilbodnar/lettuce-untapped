@@ -20,13 +20,15 @@ const ArchidektParser = (() => {
     }
 
     // Categories: [Ramp,Maybeboard{noDeck}{noPrice}]
+    // As on Archidekt, only the first (primary) category decides whether the card is in the deck:
+    // [Tokens,Need To Get{noDeck}] is in the deck, [Maybeboard{noDeck},Ramp] isn't.
     let categories = [];
     let inDeck = true;
     if ((m = line.match(/\s*\[([^\]]*)\]\s*$/))) {
       for (const part of m[1].split(',')) {
         const flags = part.match(/\{[^}]*\}/g) || [];
-        if (flags.some(f => f.toLowerCase() === '{nodeck}')) inDeck = false;
         const name = part.replace(/\{[^}]*\}/g, '').trim();
+        if (!categories.length && name && flags.some(f => f.toLowerCase() === '{nodeck}')) inDeck = false;
         if (name) categories.push(name);
       }
       line = line.slice(0, m.index);

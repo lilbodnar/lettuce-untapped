@@ -153,13 +153,26 @@
     cards = (await Store.get('cards')) || {};
     history = (await Store.get('history')) || {};
     if (!state) {
-      // First time on this device: one empty profile (log in on the welcome screen to bring your own data).
-      const profiles = [newProfile('Me')];
+      // First time on this device: start with the Demo Profile (demo.json, made by tools/build-demo.js), or an
+      // empty one if it can't be loaded (offline, or index.html opened as a file). Logging in on the welcome
+      // screen replaces it with the account's data.
+      const demo = await loadDemo();
+      const profiles = demo ? demo.profiles : [newProfile('Me')];
+      if (demo) { cards = demo.cards; history = demo.history; }
       state = { version: 1, activeProfileId: profiles[0].id, settings: { ignoreBasics: true, lastPriceRefresh: 0, lastBackup: Date.now() }, profiles };
       await saveNow();
     }
     migrateProxies(state.profiles);
     state.profiles.forEach(p => { if (!p.wishlist) p.wishlist = []; });
+  }
+
+  async function loadDemo() {
+    try {
+      const res = await fetch('demo.json');
+      return res.ok ? Backup.parse(await res.text()) : null;
+    } catch (e) {
+      return null;
+    }
   }
 
   let saveTimer;

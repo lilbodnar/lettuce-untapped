@@ -29,6 +29,13 @@ test('{noDeck} categories are left out of the deck', () => {
   assert.deepEqual(r.categories, ['Maybeboard']);
 });
 
+test('only the first category decides whether a card is in the deck (as on Archidekt)', () => {
+  const kept = Parser.parseLine('1x Pest Summoning (stx) 211 [Tokens,Need To Get{noDeck}]');
+  assert.equal(kept.inDeck, true);
+  assert.deepEqual(kept.categories, ['Tokens', 'Need To Get']);
+  assert.equal(Parser.parseLine('1x Opt (xln) 65 [Maybeboard{noDeck},Draw]').inDeck, false);
+});
+
 test('section headings from Moxfield, Arena and MTGO lists', () => {
   const { entries, errors } = Parser.parse('Commander\n1 Lathril, Blade of the Elves\n\nDeck\n4 Llanowar Elves (m19) 314\nSIDEBOARD:\n2 Naturalize\n// Maybeboard\n1 Opt');
   assert.deepEqual(errors, []);
