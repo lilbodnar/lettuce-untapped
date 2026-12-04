@@ -4,6 +4,9 @@
  *
  * - The app's own files are fetched from the network first, so you always get the latest version
  *   when online. A copy is kept for when you're offline.
+ * - Only the Tracker's files are saved when the app is installed. The Simulator's (several MB,
+ *   mostly the computer opponent) are saved the first time you open a Simulator tab, as they load,
+ *   so people who never open it don't download them. Until then the Simulator needs internet.
  * - Card images (cards.scryfall.io) are kept after the first time you see them, so your collection
  *   still has pictures offline. "Save card images for offline" on the Account & backup tab
  *   downloads them all at once.
@@ -15,13 +18,12 @@ const APP_CACHE = 'mtg-app';
 const IMAGE_CACHE = 'mtg-images'; // also filled by app.js ("Save card images for offline")
 const MAX_IMAGES = 6000;
 
+// Saved at install: the Tracker only (the Simulator's files are saved as they load, see above).
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/styles.css',
   'js/parser.js', 'js/store.js', 'js/backup.js', 'js/account.js', 'js/scryfall.js', 'js/archidekt.js', 'js/moxfield.js',
   'js/deckcheck.js', 'js/charts.js', 'js/app.js',
   'icons/icon-192.png', 'icons/favicon-32.png',
-  'simulator/index.html', 'simulator/css/styles.css', 'simulator/js/tracker-link.js', 'simulator/js/game.js',
-  'simulator/js/odds.js', 'simulator/js/wp-lines.js', 'simulator/js/skip-lines.js','simulator/js/bot.js', 'simulator/js/autoplay.js', 'simulator/js/brackets.js', 'simulator/js/online.js', 'simulator/js/precons.js', 'simulator/js/app.js',
 ];
 
 self.addEventListener('install', event => {

@@ -1,5 +1,5 @@
 # Runs the tests, then publishes the site to GitHub Pages on every push to main.
-# Before publishing it adds ?v=<commit> to every local .js and .css link in the HTML files,
+# Before publishing it minifies the scripts (and runs the tests again on them), and it adds ?v=<commit> to every local .js and .css link in the HTML files,
 # so browsers always load the new files after a push (no hard refresh, no version numbers to bump).
 #
 # One-time setup: on GitHub, Settings → Pages → Build and deployment → Source: "GitHub Actions".
@@ -40,6 +40,24 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Shrinks every script the site loads (comments, spaces and local names removed); the files in
+      # the repository stay as they are. Top-level names are kept, so the scripts still see each other
+      # (simulator/js/bot/*.js share one scope). simulator/js/bot.js only loads the parts in Node.
+      - name: Minify the scripts
+        run: |
+          before=$(cat js/*.js simulator/js/*.js simulator/js/bot/*.js | wc -c)
+          for f in js/*.js simulator/js/*.js simulator/js/bot/*.js; do
+            [ "$f" = simulator/js/bot.js ] && continue
+            npx --yes terser@5 "$f" --compress --mangle --comments false --output "$f"
+          done
+          after=$(cat js/*.js simulator/js/*.js simulator/js/bot/*.js | wc -c)
+          echo "scripts: $before bytes -> $after bytes"
+      # The tests again, on the minified scripts: nothing is published if minifying broke anything.
+      - name: Test the minified scripts
+        run: npm test
       - name: Add version to script and stylesheet links
         run: |
           v="${GITHUB_SHA::8}"
@@ -47,7 +65,7 @@ jobs:
             xargs -0 sed -i -E "s#((src|href)=\"[^\":?]+\.(js|css))\"#\1?v=$v\"#g"
           grep -n '?v=' index.html simulator/index.html
       - name: Leave out files the site doesn't need
-        run: rm -rf .github tests worker package.json
+        run: rm -rf .github tests tools worker package.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

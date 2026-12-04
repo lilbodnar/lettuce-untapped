@@ -162,7 +162,7 @@ To change how many copies of one card you have, click the card and use the − a
 
 ## Using it offline and installing it
 
-Open the app from its web address once, and after that it opens without internet: your collection, decks, wishlist and the Simulator all work. Prices, adding new cards and loading decks still need internet. A message at the top tells you when you're offline.
+Open the app from its web address once, and after that it opens without internet: your collection, decks and wishlist all work. The Simulator works offline once you've opened it online (its files are saved then, so the app doesn't download them for people who never use it). Prices, adding new cards and loading decks still need internet. A message at the top tells you when you're offline.
 
 - **Install it:** on iPhone, tap **Share → Add to Home Screen**. On Android or a computer (Chrome or Edge), use the browser menu → **Install app**. It then opens in its own window with its own icon.
 - **Card pictures:** pictures are saved the first time you see them. To save all of them before a trip, go to **Account & backup → Save card images for offline**.
@@ -252,5 +252,5 @@ worker/           the Archidekt relay and accounts (runs on Cloudflare, not in t
   - Every random choice in the Simulator (shuffles, coin flips, "at random") uses one fixed seed while the tests run, so a test that fails always fails the same way. To try another seed: `MTG_SEED=7 npm test`.
   - `tests/smoke-games.test.js` plays whole games between random decks of real cards. For a longer run: `node tests/smoke-games.js 300 1000` (300 games, seeds from 1000). A failed game prints its seed and both decks; `node tests/smoke-games.js 1 <seed>` plays it again exactly.
 - **New sets:** `node tools/new-cards.js` downloads Scryfall's latest card file (only when it changed) and lists every card the Simulator doesn't play by itself yet, by set (joke sets left out), with test fixtures to start from. Lines get simpler readings with `node tools/add-lines.js <map.json>`, which adds them to `simulator/js/wp-lines.js`.
-- **Publishing:** pushing to `main` publishes the site. GitHub adds a version number to every script and stylesheet link as it publishes, so visitors always get the new files without a hard refresh. You don't need to change anything in `index.html` for this.
+- **Publishing:** pushing to `main` publishes the site. GitHub minifies the scripts (and runs the tests again on the minified ones) and adds a version number to every script and stylesheet link as it publishes, so visitors always get the new files without a hard refresh. You don't need to change anything in `index.html` for this.
 - **One-time setup** (already done if the Actions tab shows green runs): on GitHub go to **Settings → Pages** and set **Source** to **GitHub Actions**.

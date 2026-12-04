@@ -2,8 +2,8 @@
  * Which parts of a card's rules text the Simulator does on its own, for your cards and for Opp's.
  * It reads the text with the same patterns bot.js and game.js use, so a line it calls done is one
  * those files act on. Your cards: what isn't done you do by hand on the table. Opp's cards: what
- * isn't done never happens, and some cards Opp never casts at all (planeswalkers, auras, battles,
- * X spells, and instants or sorceries it can't read).
+ * isn't done never happens, and some cards Opp never casts at all (auras that don't enchant a
+ * creature, battles, X spells, and instants or sorceries it can't read).
  *
  * Coverage.check(card) with a Scryfall card as scryfall.js keeps it ({ name, typeLine, manaCost,
  * oracle, … }) returns { you, opp, oppCasts, lines: [{ text, you, opp, gaps }] }: you and opp are
@@ -480,11 +480,13 @@ const Coverage = (() => {
     const out = { you: true, opp: true, gaps: [] };
     // Oft-Nabbed Goat: only the other player activates it (bot.js's nab: app.js's menu on Opp's card; oppNabs).
     if (/^\{[^}]+\}: draw a card\. gain control of this creature and put an? [\w+/-]+ counter on it\. only your opponents may activate this ability and only as a sorcery\.?$/i.test(line)) return out;
-    // Planeswalker loyalty abilities: "+1: …", "−X: …" (you pick X), "0: Add {C}{C}{C}." Opp never casts planeswalkers.
+    // Planeswalker loyalty abilities: "+1: …", "−X: …" (you pick X), "0: Add {C}{C}{C}." Opp uses one
+    // that it can do all of (bot.js's oppLoyalty), never a "−X".
     if (/^[+−-]?(\d+|x)$/i.test(m[1].trim())) {
       // Only a "−X:" asks for X (activateLoyalty); Ajani's "−8: Create X … tokens, where X is your life total" counts its own.
-      notRun(/x$/i.test(m[1].trim()) ? m[2].replace(/\bx\b/gi, '1') : m[2], inst).forEach(p => gap(out, 'you', 'loyalty', p));
-      gap(out, 'opp', 'loyalty', 'planeswalker loyalty abilities (Opp never casts planeswalkers)');
+      const x = /x$/i.test(m[1].trim());
+      notRun(x ? m[2].replace(/\bx\b/gi, '1') : m[2], inst).forEach(p => { gap(out, 'you', 'loyalty', p); if (!x) gap(out, 'opp', 'loyalty', p); });
+      if (x) gap(out, 'opp', 'loyalty', '−X loyalty abilities (Opp never uses them)');
       return out;
     }
     // A Class's "{1}{R}: Level 2" (Barbarian Class); Desert's end-of-combat ping (used for whoever's defending).
@@ -841,11 +843,11 @@ const Coverage = (() => {
   function oppSkips(card) {
     const type = front(card.typeLine);
     if (/\bland\b/i.test(type)) return '';
-    if (/\b(planeswalker|battle)\b/i.test(type)) return 'Opp never casts planeswalkers or battles';
+    if (/\bbattle\b/i.test(type)) return 'Opp never casts battles';
     if (/\baura\b/i.test(type) && !B.auraReach(card.oracle || '')) return "Opp never casts auras that don't enchant a creature";
     if (/\{X\}/i.test(card.manaCost || '')) return 'Opp never casts spells with X in the cost';
     if (/\b(instant|sorcery)\b/i.test(type)) return B.parts.facts(card).spell ? '' : 'Opp never casts instants or sorceries it can\'t read';
-    if (!/\b(creature|artifact|enchantment)\b/i.test(type)) return `Opp never casts ${type.trim() || 'this'}`;
+    if (!/\b(creature|artifact|enchantment|planeswalker)\b/i.test(type)) return `Opp never casts ${type.trim() || 'this'}`;
     return '';
   }
 
